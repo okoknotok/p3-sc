@@ -1,0 +1,992 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>標籤偵探：小組任務</title>
+<style>
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  body {
+    margin: 0; font-size: 22px; color: #223; background: #eef5fb;
+    font-family: "PingFang TC", "Microsoft JhengHei", "Noto Sans TC", sans-serif;
+  }
+  button { font-family: inherit; touch-action: manipulation; cursor: pointer; }
+  header {
+    background: #2b6cb0; color: #fff; padding: 12px 20px;
+    display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap;
+    box-shadow: 0 4px 10px rgba(0,0,0,.2); position: relative; z-index: 2;
+  }
+  h1 { margin: 0; font-size: 26px; }
+  .head-right { display: flex; align-items: center; gap: 12px; }
+  #groupTag { font-size: 22px; font-weight: bold; }
+  #fx {
+    font-size: 16px; padding: 6px 14px; border-radius: 999px;
+    border: 2px solid #fff; background: transparent; color: #fff;
+  }
+  .steps { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; padding: 12px; }
+  .steps span {
+    font-size: 16px; padding: 4px 12px; border-radius: 999px;
+    background: #fff; color: #718096; border: 2px solid #cbd5e0;
+  }
+  .steps span.past { background: #c6f6d5; border-color: #38a169; color: #22543d; }
+  .steps span.on { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+  main { max-width: 900px; margin: auto; padding: 0 20px 20px; }
+  main.enter { animation: rise .35s ease; }
+  @keyframes rise {
+    from { opacity: 0; transform: translateY(14px); }
+    to   { opacity: 1; transform: none; }
+  }
+  .prompt { font-size: 28px; font-weight: bold; text-align: center; margin: 8px 0; }
+  .hint { text-align: center; color: #555; font-size: 20px; margin-bottom: 16px; }
+  .card {
+    background: #fff; border-radius: 14px; padding: 16px 22px; margin-bottom: 16px;
+    box-shadow: 0 6px 14px rgba(43,108,176,.13);
+  }
+  .card h2 { margin: 0 0 12px; font-size: 24px; }
+  .card li { margin-bottom: 8px; }
+
+  /* 按鈕的立體感 */
+  .groups button, .items button, .views button, .chips button {
+    box-shadow: 0 4px 0 #cbd5e0; transition: transform .08s, box-shadow .08s;
+  }
+  .groups button:active, .items button:active, .views button:active, .chips button:active {
+    transform: translateY(3px); box-shadow: 0 1px 0 #cbd5e0;
+  }
+
+  .groups { display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; }
+  .groups button {
+    font-size: 30px; padding: 18px; border-radius: 12px;
+    border: 3px solid #a0aec0; background: #fff; color: #223;
+  }
+  .groups button.sel { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+  .mine { font-size: 26px; font-weight: bold; color: #2b6cb0; }
+
+  .label {
+    background: #fff; border: 3px solid #333; border-radius: 10px;
+    max-width: 440px; margin: 0 auto; padding-bottom: 14px;
+    box-shadow: 0 4px 10px rgba(0,0,0,.15);
+  }
+  .clinic {
+    background: #e2e8f0; padding: 8px 14px; font-size: 16px;
+    border-bottom: 2px solid #333; display: flex; justify-content: space-between;
+    border-radius: 7px 7px 0 0;
+  }
+  .row { padding: 6px 18px; }
+  .big-name { font-size: 32px; font-weight: bold; }
+  .note {
+    margin: 10px 18px 0; padding-top: 8px;
+    border-top: 1px dashed #999; font-size: 17px; color: #b00;
+  }
+
+  /* ===== 立體場景（three.js 載入後才出現） ===== */
+  .scene-slot, .spot { display: none; }
+  body.three-on .scene-slot {
+    display: block; position: relative; overflow: hidden; border-radius: 18px;
+    background: #dcebf7; box-shadow: 0 8px 18px rgba(0,0,0,.18);
+  }
+  body.three-on .scene-slot.wide { height: 210px; margin-bottom: 16px; }
+  #scene3d { position: absolute; top: 0; left: 0; width: 100%; height: 100%; }
+  #scene3d canvas { display: block; width: 100%; height: 100%; touch-action: pan-y; cursor: grab; }
+
+  /* 藥物頁：左邊是立體藥物，右邊是釘在場景裏的標籤 */
+  body.three-on .bench {
+    position: relative; display: grid; grid-template-columns: 1fr 440px;
+    align-items: center; min-height: 340px; padding: 16px;
+  }
+  body.three-on .bench .scene-slot { position: absolute; top: 0; left: 0; right: 0; bottom: 0; }
+  body.three-on .bench .spot {
+    display: flex; align-self: stretch; align-items: flex-end; justify-content: center;
+    position: relative; z-index: 1; pointer-events: none; font-size: 16px; color: #4a5568;
+  }
+  .spot span { background: rgba(255,255,255,.85); border-radius: 999px; padding: 2px 12px; }
+  body.three-on .bench .label {
+    position: relative; z-index: 1; width: 100%; margin: 0;
+    transform: perspective(900px) rotateY(-5deg);
+    box-shadow: -10px 14px 24px rgba(0,0,0,.3);
+  }
+  body.three-on .bench .label::before {
+    content: ""; position: absolute; top: -12px; left: 50%; margin-left: -11px;
+    width: 22px; height: 22px; border-radius: 50%;
+    background: radial-gradient(circle at 35% 35%, #feb2b2, #c53030);
+    box-shadow: 0 3px 5px rgba(0,0,0,.4);
+  }
+  @media (max-width: 719px) {
+    body.three-on .bench { display: block; padding: 0; min-height: 0; }
+    body.three-on .bench .scene-slot { position: relative; height: 230px; margin-bottom: 14px; }
+    body.three-on .bench .spot { display: none; }
+    body.three-on .bench .label {
+      margin: 0 auto; transform: none; box-shadow: 0 4px 10px rgba(0,0,0,.15);
+    }
+    body.three-on .bench .label::before { display: none; }
+  }
+
+  .items { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 22px 0 10px; }
+  .items button {
+    font-size: 22px; padding: 18px 8px; border-radius: 12px;
+    border: 3px solid #a0aec0; background: #fff; color: #223;
+  }
+  .items button.right { background: #c6f6d5; border-color: #38a169; }
+  .items button.wrong, .chips button.wrong { animation: shake .4s; border-color: #e53e3e; }
+  @keyframes shake {
+    0%,100% { transform: translateX(0); }
+    25% { transform: translateX(-8px); }
+    75% { transform: translateX(8px); }
+  }
+  .feedback { min-height: 1.6em; text-align: center; font-size: 22px; }
+  .reveal {
+    display: none; background: #fffbea; border: 3px solid #d69e2e;
+    border-radius: 12px; padding: 14px 20px; margin-top: 10px; font-size: 24px;
+    box-shadow: 0 6px 14px rgba(214,158,46,.2);
+  }
+  .reveal.show { display: block; }
+  .reveal .cq { margin: 14px 0 6px; font-weight: bold; font-size: 22px; }
+  .reveal .talk { margin-top: 14px; font-weight: bold; }
+
+  .views { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-bottom: 16px; }
+  .views button {
+    font-size: 26px; padding: 22px 10px; border-radius: 14px;
+    border: 3px solid #a0aec0; background: #fff; color: #223;
+  }
+  .views button.sel { background: #2b6cb0; border-color: #2b6cb0; color: #fff; }
+  .chips { display: grid; gap: 10px; }
+  .chips button {
+    font-size: 22px; text-align: left; padding: 14px 16px; border-radius: 12px;
+    border: 3px solid #a0aec0; background: #fff; color: #223;
+  }
+  .chips button.sel { background: #bee3f8; border-color: #2b6cb0; }
+  .chips button.sel::before { content: "✓ "; font-weight: bold; }
+  textarea {
+    width: 100%; min-height: 90px; font-size: 22px; font-family: inherit;
+    padding: 10px; border: 2px solid #a0aec0; border-radius: 10px;
+  }
+
+  .report h2 { font-size: 30px; text-align: center; }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { border: 2px solid #cbd5e0; padding: 10px; text-align: left; font-size: 22px; vertical-align: top; }
+  th { background: #2b6cb0; color: #fff; }
+  .big { font-size: 30px; font-weight: bold; color: #2b6cb0; }
+  .todo { color: #c53030; }
+  .say { list-style: none; padding: 0; margin: 0; }
+  .say li {
+    font-size: 26px; line-height: 1.6; padding: 10px 0; margin: 0;
+    border-bottom: 1px dashed #cbd5e0;
+  }
+  .say li:last-child { border-bottom: none; }
+  .reset {
+    display: block; margin: 10px auto; font-size: 17px; padding: 8px 16px;
+    border: none; border-radius: 8px; background: #a0aec0; color: #fff;
+  }
+
+  footer {
+    position: sticky; bottom: 0; background: #eef5fb;
+    display: flex; justify-content: space-between; padding: 12px 20px;
+    max-width: 900px; margin: auto;
+  }
+  footer button {
+    font-size: 22px; padding: 14px 26px; border-radius: 12px;
+    border: none; background: #2b6cb0; color: #fff;
+    box-shadow: 0 4px 0 #1e4e8c; transition: transform .08s, box-shadow .08s;
+  }
+  footer button:active { transform: translateY(3px); box-shadow: 0 1px 0 #1e4e8c; }
+  footer button:disabled { background: #a0aec0; box-shadow: 0 4px 0 #8a97a8; }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>🔍 標籤偵探：小組任務</h1>
+  <div class="head-right">
+    <span id="groupTag"></span>
+    <button id="fx" style="display:none">立體：開</button>
+  </div>
+</header>
+<div class="steps" id="steps"></div>
+<main id="main"></main>
+<footer>
+  <button id="prev">⬅ 上一步</button>
+  <button id="next">下一步 ➡</button>
+</footer>
+
+<script>
+// ===== 六項資料 =====
+const ITEMS = [
+  { k: 'patient', t: '病人姓名',   icon: '👤' },
+  { k: 'name',    t: '藥物名稱',   icon: '💊' },
+  { k: 'usage',   t: '用法',       icon: '✋' },
+  { k: 'dose',    t: '份量',       icon: '🥄' },
+  { k: 'freq',    t: '次數和時間', icon: '⏰' },
+  { k: 'note',    t: '注意事項',   icon: '⚠️' }
+];
+
+// ===== 缺了每項資料的可能後果（可自行修改，匯報稿也會用這些句子） =====
+const CONS = {
+  patient: '可能用了別人的藥',
+  name:    '不知道這是甚麼藥',
+  usage:   '可能用錯方法，例如把塗的藥吃進肚子',
+  dose:    '可能用得太多或太少',
+  freq:    '不知道一天用多少次、甚麼時候用',
+  note:    '不知道要小心甚麼'
+};
+
+// ===== 6 種藥物的完整標籤（內容全屬虛構，可自行修改） =====
+// 立體模型按藥物代號（pill、syrup……）配對；新增的代號會顯示成一個普通藥盒
+const MEDS = {
+  pill:    { kind: '💊 藥丸',   patient: '陳小明', name: '傷風藥',   usage: '內服（吃的）',
+             dose: '每次 1 粒',   freq: '每日 3 次・飯後吃', note: '吃後可能想睡覺' },
+  syrup:   { kind: '🧴 藥水',   patient: '李美玲', name: '咳藥水',   usage: '內服（飲的）',
+             dose: '每次 1 茶匙', freq: '每日 3 次・飯後飲', note: '用前要搖一搖' },
+  lozenge: { kind: '🍬 喉糖',   patient: '何詠詩', name: '喉嚨痛喉糖', usage: '含在口裏，慢慢溶化',
+             dose: '每次 1 粒',   freq: '每日 4 次',         note: '不可整粒吞下' },
+  cream:   { kind: '🩹 藥膏',   patient: '吳家俊', name: '止痕藥膏', usage: '外用（塗在皮膚上）',
+             dose: '每次塗少量',  freq: '每日 2 次',         note: '不可碰到眼睛' },
+  eye:     { kind: '👁 眼藥水', patient: '鄭曉彤', name: '眼藥水',   usage: '滴在眼睛裏',
+             dose: '每次 1 滴',   freq: '每日 3 次',         note: '不可和別人共用' },
+  patch:   { kind: '🩹 藥貼',   patient: '梁偉明', name: '止痛藥貼', usage: '外用（貼在皮膚上）',
+             dose: '每次 1 塊',   freq: '每日 1 次',         note: '不可貼在傷口上' }
+};
+
+// ===== 各組的藥物：['藥物代號', [標籤缺了的項目]]，每組數目要相同 =====
+const GROUPS = {
+  1: [['pill',    ['freq']],            ['cream',   ['usage']],           ['eye',     ['dose', 'note']]],
+  2: [['syrup',   ['patient']],         ['patch',   ['freq']],            ['lozenge', ['usage', 'note']]],
+  3: [['pill',    ['name']],            ['syrup',   ['dose', 'freq']],    ['patch',   ['note']]],
+  4: [['lozenge', ['dose']],            ['cream',   ['patient', 'note']], ['eye',     ['freq']]],
+  5: [['pill',    ['patient']],         ['lozenge', ['name']],            ['cream',   ['dose', 'freq']]],
+  6: [['syrup',   ['note']],            ['eye',     ['usage']],           ['patch',   ['patient', 'dose']]],
+  7: [['pill',    ['dose', 'note']],    ['syrup',   ['name']],            ['eye',     ['patient']]],
+  8: [['lozenge', ['patient', 'freq']], ['cream',   ['name']],            ['patch',   ['usage']]]
+};
+
+// ===== 「想一想」的說法（可自行修改） =====
+const QUESTION = '是不是所有藥物都要有標籤？';
+const VIEWS = { yes: '是，全部都要', no: '不是，有些不用' };
+// 匯報稿裏「我們認為……」的說法
+const VIEW_SAY = { yes: '所有藥物都要有標籤', no: '有些藥物不用標籤' };
+const STATEMENTS = [
+  '每種藥都要寫清楚是給誰用的',
+  '塗在皮膚的藥不用吃，沒有標籤也沒問題',
+  '不同的藥，份量和次數都不同',
+  '塗在皮膚的藥如果吃了，會有危險',
+  '小小一瓶的藥，不用標籤',
+  '沒有標籤，很容易用錯藥'
+];
+
+// ===== 狀態 =====
+const KEY = 'label-detective-group-v3';
+const N = GROUPS[1].length;            // 每組的藥物數目
+const LAST = N + 2;                    // 0 開始，1..N 藥物，N+1 想一想，N+2 匯報
+let step = 0;
+let state = fresh();
+function fresh() {
+  return { group: null,
+           found: Array.from({ length: N }, () => new Set()),
+           cons:  Array.from({ length: N }, () => new Set()),
+           view: '', agree: new Set(), other: '' };
+}
+function save() {
+  try {
+    localStorage.setItem(KEY, JSON.stringify({
+      step, group: state.group,
+      found: state.found.map(s => [...s]), cons: state.cons.map(s => [...s]),
+      view: state.view, agree: [...state.agree], other: state.other }));
+  } catch (e) {}
+}
+function load() {
+  try {
+    const d = JSON.parse(localStorage.getItem(KEY));
+    if (!d || d.found.length !== N || d.cons.length !== N) return;
+    if (d.group !== null && !GROUPS[d.group]) return;
+    step = d.group ? Math.min(d.step, LAST) : 0;
+    state = { group: d.group,
+              found: d.found.map(a => new Set(a)), cons: d.cons.map(a => new Set(a)),
+              view: d.view, agree: new Set(d.agree), other: d.other || '' };
+  } catch (e) {}
+}
+
+const $ = id => document.getElementById(id);
+const esc = s => s.replace(/[&<>"]/g,
+  c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const item = k => ITEMS.find(x => x.k === k);
+const meds = () => (GROUPS[state.group] || []).map(([k, missing]) => ({ ...MEDS[k], key: k, missing }));
+const kindName = m => m.kind.split(' ')[1];
+
+// ===== 立體場景的開關 =====
+const FX_KEY = 'label-detective-3d';
+let fxOn = true;
+try { fxOn = localStorage.getItem(FX_KEY) !== '0'; } catch (e) {}
+let S3 = null;                                  // 立體場景；three.js 未載入時是 null
+let want = { mode: 'row', kinds: [], opts: {} };
+function stage3d(mode, kinds, opts) { want = { mode, kinds, opts: opts || {} }; mount3d(); }
+function mount3d() {
+  if (!S3 || !fxOn) return;
+  const slot = $('slot');
+  if (!slot) return;
+  slot.appendChild(S3.el);
+  S3.show(want.mode, want.kinds, want.opts);
+}
+function applyFx() {
+  document.body.classList.toggle('three-on', fxOn && !!S3);
+  $('fx').style.display = S3 ? '' : 'none';
+  $('fx').textContent = fxOn ? '立體：開' : '立體：關';
+  mount3d();
+}
+const fx3d = name => { if (S3 && fxOn) S3[name](); };
+$('fx').onclick = () => {
+  fxOn = !fxOn;
+  try { localStorage.setItem(FX_KEY, fxOn ? '1' : '0'); } catch (e) {}
+  applyFx();
+};
+
+function go(n) {
+  step = n; render(); window.scrollTo(0, 0);
+  const m = $('main');
+  m.classList.remove('enter'); void m.offsetWidth; m.classList.add('enter');
+}
+$('prev').onclick = () => go(step - 1);
+$('next').onclick = () => go(step + 1);
+
+function render() {
+  save();
+  $('groupTag').textContent = state.group ? `第 ${state.group} 組` : '';
+  const names = ['開始'];
+  for (let i = 1; i <= N; i++) names.push(`藥物${i}`);
+  names.push('想一想', '匯報');
+  $('steps').innerHTML = names.map((n, i) =>
+    `<span class="${i === step ? 'on' : i < step ? 'past' : ''}">${n}</span>`).join('');
+  $('prev').style.visibility = step === 0 ? 'hidden' : 'visible';
+  $('next').style.visibility = step === LAST ? 'hidden' : 'visible';
+  $('next').disabled = step === 0 && !state.group;
+
+  if (step === 0) renderStart();
+  else if (step <= N) renderMed(step - 1);
+  else if (step === N + 1) renderThink();
+  else renderReport();
+}
+
+// ----- 開始頁 -----
+function renderStart() {
+  const mine = state.group
+    ? `<div class="card">
+         <h2>第 ${state.group} 組要檢查的藥物</h2>
+         <div class="mine">${meds().map(m => m.kind).join('　')}</div>
+         <p>每組的標籤都不同，匯報時要告訴其他組。</p>
+       </div>` : '';
+  $('main').innerHTML = `
+    <div class="scene-slot wide" id="slot"></div>
+    <div class="card">
+      <h2>你們是第幾組？</h2>
+      <div class="groups">
+        ${Object.keys(GROUPS).map(n =>
+          `<button data-g="${n}" class="${state.group === +n ? 'sel' : ''}">${n}</button>`).join('')}
+      </div>
+    </div>
+    ${mine}
+    <div class="card">
+      <h2>小組任務</h2>
+      <ol>
+        <li>看 ${N} 張藥物標籤，找出每張缺了甚麼。</li>
+        <li>選出缺了這些資料會有甚麼後果。</li>
+        <li>想一想：${QUESTION}</li>
+        <li>照着最後一頁的匯報稿，向全班匯報。</li>
+      </ol>
+    </div>`;
+  $('main').querySelectorAll('[data-g]').forEach(b => b.onclick = () => {
+    const g = +b.dataset.g;
+    if (g === state.group) return;
+    const started = state.found.some(s => s.size) || state.view || state.agree.size;
+    if (started && !confirm('換組會清除已做的答案，確定嗎？')) return;
+    state = fresh();
+    state.group = g;
+    render();
+  });
+  // 未選組：櫃枱上放着全部藥物；選組後：只放本組的藥物
+  stage3d('row', state.group ? meds().map(m => m.key) : Object.keys(MEDS));
+}
+
+// ----- 藥物頁 -----
+function labelHTML(m) {
+  const has = k => !m.missing.includes(k);
+  let h = `<div class="label">
+    <div class="clinic"><span>健康診所（虛構）</span><span>${m.kind}</span></div>`;
+  if (has('patient')) h += `<div class="row">病人：${m.patient}</div>`;
+  if (has('name'))    h += `<div class="row big-name">${m.name}</div>`;
+  ['usage', 'dose', 'freq'].filter(has).forEach(k => h += `<div class="row">${m[k]}</div>`);
+  if (has('note'))    h += `<div class="note">⚠ ${m.note}</div>`;
+  return h + `</div>`;
+}
+
+function renderMed(i) {
+  const m = meds()[i], f = state.found[i];
+  $('main').innerHTML = `
+    <div class="prompt">藥物 ${i + 1}：這張標籤缺了甚麼？</div>
+    <div class="hint">可能缺一樣，也可能缺兩樣。先討論，再按。</div>
+    <div class="bench">
+      <div class="scene-slot" id="slot"></div>
+      <div class="spot" id="spot"><span>👆 左右拖動，可以轉動藥物</span></div>
+      ${labelHTML(m)}
+    </div>
+    <div class="items">
+      ${ITEMS.map(it =>
+        `<button data-k="${it.k}" class="${f.has(it.k) ? 'right' : ''}">${it.icon} ${it.t}</button>`).join('')}
+    </div>
+    <div class="feedback" id="fb"></div>
+    <div class="reveal" id="rev"></div>`;
+  $('main').querySelectorAll('.items button').forEach(b => b.onclick = () => choose(i, b));
+  stage3d('single', [m.key], { done: f.size >= m.missing.length });
+  renderCons(i);
+}
+
+function choose(i, btn) {
+  const m = meds()[i], f = state.found[i], it = item(btn.dataset.k);
+  if (f.has(it.k)) return;
+  if (m.missing.includes(it.k)) {
+    f.add(it.k);
+    btn.classList.add('right');
+    $('fb').textContent = `✅ 對！標籤沒有寫「${it.t}」。`;
+    fx3d(f.size >= m.missing.length ? 'celebrate' : 'hop');
+  } else {
+    btn.classList.remove('wrong'); void btn.offsetWidth; btn.classList.add('wrong');
+    $('fb').textContent = `❌ 標籤上有寫「${it.t}」，再看清楚。`;
+    fx3d('shake');
+  }
+  save();
+  renderCons(i);
+}
+
+// 每項缺漏有三個後果選項：一個正確，兩個屬於其他資料
+function options(k) {
+  const i = ITEMS.findIndex(x => x.k === k);
+  const arr = [i, i + 2, i + 4].map(n => ITEMS[n % ITEMS.length].k);
+  const r = i % 3;
+  return arr.slice(r).concat(arr.slice(0, r));
+}
+
+function renderCons(i) {
+  const m = meds()[i], c = state.cons[i];
+  if (state.found[i].size < m.missing.length) return;
+  const done = c.size === m.missing.length;
+  $('rev').innerHTML = `🎉 找齊了！再想想：缺了這些資料，會有甚麼後果？` +
+    m.missing.map(k => `
+      <div class="cq">沒有寫「${item(k).t}」：</div>
+      <div class="chips">
+        ${options(k).map(o =>
+          `<button data-q="${k}" data-o="${o}" class="${c.has(k) && o === k ? 'sel' : ''}">${CONS[o]}</button>`).join('')}
+      </div>`).join('') +
+    (done ? `<div class="talk">✅ 完成！可以按「下一步」。</div>` : '');
+  $('rev').classList.add('show');
+  $('rev').querySelectorAll('[data-q]').forEach(b => b.onclick = () => {
+    const k = b.dataset.q;
+    if (c.has(k)) return;
+    if (b.dataset.o === k) { c.add(k); save(); fx3d('hop'); renderCons(i); }
+    else { b.classList.remove('wrong'); void b.offsetWidth; b.classList.add('wrong'); fx3d('shake'); }
+  });
+}
+
+// ----- 想一想 -----
+function renderThink() {
+  $('main').innerHTML = `
+    <div class="scene-slot wide" id="slot"></div>
+    <div class="prompt">想一想：${QUESTION}</div>
+    <div class="hint">你們剛看過${meds().map(kindName).join('、')}的標籤。</div>
+    <div class="views">
+      ${Object.keys(VIEWS).map(v =>
+        `<button data-v="${v}" class="${state.view === v ? 'sel' : ''}">${VIEWS[v]}</button>`).join('')}
+    </div>
+    <div class="card">
+      <h2>你們同意哪些句子？（可以選多過一句）</h2>
+      <div class="chips">
+        ${STATEMENTS.map((s, n) =>
+          `<button data-s="${n}" class="${state.agree.has(n) ? 'sel' : ''}">${s}</button>`).join('')}
+      </div>
+    </div>
+    <div class="card">
+      <h2>其他想法（可以不填）</h2>
+      <textarea id="other" placeholder="例如：我們還想到……">${esc(state.other)}</textarea>
+    </div>`;
+  $('main').querySelectorAll('[data-v]').forEach(b => b.onclick = () => {
+    state.view = b.dataset.v;
+    $('main').querySelectorAll('[data-v]').forEach(x => x.classList.toggle('sel', x === b));
+    save();
+  });
+  $('main').querySelectorAll('[data-s]').forEach(b => b.onclick = () => {
+    const n = +b.dataset.s;
+    state.agree.has(n) ? state.agree.delete(n) : state.agree.add(n);
+    b.classList.toggle('sel');
+    save();
+  });
+  $('other').oninput = e => { state.other = e.target.value; save(); };
+  stage3d('row', meds().map(m => m.key));
+}
+
+// ----- 匯報頁 -----
+function renderReport() {
+  const ms = meds();
+  const rows = ms.map((m, i) => {
+    const f = state.found[i], c = state.cons[i];
+    const miss = m.missing.filter(k => f.has(k)).map(k => item(k).t).join('、');
+    const cons = m.missing.filter(k => c.has(k)).map(k => CONS[k]).join('；<br>');
+    const todo = c.size < m.missing.length ? ' <span class="todo">（未完成）</span>' : '';
+    return `<tr><td>${m.kind}</td><td>${miss}</td><td>${cons}${todo}</td></tr>`;
+  }).join('');
+  const agreeList = [...state.agree].sort().map(n => STATEMENTS[n]);
+  const agree = agreeList.map(s => `<li>${s}</li>`).join('');
+
+  // 匯報稿：用學生的答案寫成短句，一句一行
+  const say = [];
+  say.push(`大家好，我們是第 ${state.group || '？'} 組。`);
+  say.push(`我們看了${ms.map(kindName).join('、')}。`);
+  ms.forEach((m, i) => {
+    const c = state.cons[i];
+    const parts = m.missing.filter(k => c.has(k))
+      .map(k => `沒有寫「${item(k).t}」，${CONS[k]}。`).join('');
+    const todo = c.size < m.missing.length
+      ? `<span class="todo">（未完成，請返回「藥物${i + 1}」）</span>` : '';
+    say.push(`<b>${kindName(m)}</b>的標籤${parts}${todo}`);
+  });
+  say.push(state.view
+    ? `我們認為${VIEW_SAY[state.view]}。`
+    : `<span class="todo">（未選擇，請返回「想一想」）</span>`);
+  agreeList.forEach((s, n) => say.push(`${n === 0 ? '因為' : '還有，'}${s}。`));
+  if (state.other.trim()) say.push(`我們還想到：${esc(state.other.trim())}`);
+  say.push('我們說完了，謝謝大家。');
+
+  $('main').innerHTML = `
+    <div class="scene-slot wide" id="slot"></div>
+    <div class="report">
+      <div class="card">
+        <h2>第 ${state.group || '？'} 組匯報</h2>
+        <table>
+          <tr><th>藥物</th><th>標籤缺了甚麼</th><th>後果</th></tr>
+          ${rows}
+        </table>
+      </div>
+      <div class="card">
+        <h2>${QUESTION}</h2>
+        <p>我們認為：<span class="big">${VIEWS[state.view] || '<span class="todo">（未選擇）</span>'}</span></p>
+        ${agree ? `<p>我們同意：</p><ul>${agree}</ul>` : ''}
+        ${state.other.trim() ? `<p>其他想法：${esc(state.other)}</p>` : ''}
+      </div>
+      <div class="card">
+        <h2>📢 匯報稿（照着讀）</h2>
+        <ul class="say">${say.map(s => `<li>${s}</li>`).join('')}</ul>
+      </div>
+    </div>
+    <button class="reset" id="reset">重新開始（清除本組答案）</button>`;
+  $('reset').onclick = () => {
+    if (confirm('確定清除所有答案，重新開始？')) { state = fresh(); go(0); }
+  };
+  stage3d('row', ms.map(m => m.key), { party: true });
+}
+
+// ===================================================================
+// 立體場景（three.js）：診所櫃枱、藥物模型、放大鏡、彩紙
+// ===================================================================
+function build3d() {
+  const T = window.THREE;
+  const el = document.createElement('div'); el.id = 'scene3d';
+  const canvas = document.createElement('canvas'); el.appendChild(canvas);
+
+  const R = new T.WebGLRenderer({ canvas, antialias: true });
+  R.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  R.shadowMap.enabled = true;
+  R.shadowMap.type = T.PCFSoftShadowMap;
+
+  const scene = new T.Scene();
+  scene.background = new T.Color(0xdcebf7);
+  const FOV = 35, TAN = Math.tan(FOV * Math.PI / 360);
+  const cam = new T.PerspectiveCamera(FOV, 2, 0.5, 200);
+  const TARGET = new T.Vector3(0, 1.15, 0);
+  const DIR = new T.Vector3(0, 0.2, 1).normalize();
+  const GAP = 3;                       // 一排藥物之間的距離
+
+  // ----- 燈光 -----
+  scene.add(new T.HemisphereLight(0xffffff, 0xc9b79c, 0.65));
+  const sun = new T.DirectionalLight(0xffffff, 0.55);
+  sun.position.set(5, 10, 7);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(1024, 1024);
+  sun.shadow.bias = -0.002;
+  const sc = sun.shadow.camera;
+  sc.left = -12; sc.right = 12; sc.top = 8; sc.bottom = -8; sc.near = 1; sc.far = 40;
+  scene.add(sun);
+
+  // ----- 小工具 -----
+  const mat = (color, shine) => new T.MeshPhongMaterial(
+    { color, shininess: shine === undefined ? 50 : shine, specular: 0x333333 });
+  const cyl = (rt, rb, h, seg) => new T.CylinderGeometry(rt, rb, h, seg || 36);
+  function mesh(geo, material, x, y, z) {
+    const m = new T.Mesh(geo, material);
+    m.position.set(x || 0, y || 0, z || 0);
+    m.castShadow = true;
+    return m;
+  }
+  function flat(w, h, material, x, y, z) {
+    const m = new T.Mesh(new T.PlaneGeometry(w, h), material);
+    m.position.set(x, y, z);
+    return m;
+  }
+  // 模型上的小標籤：色帶加幾行灰線（真正的標籤內容在右邊的紙上）
+  function labelMat(band) {
+    const c = document.createElement('canvas'); c.width = 256; c.height = 128;
+    const x = c.getContext('2d');
+    x.fillStyle = '#ffffff'; x.fillRect(0, 0, 256, 128);
+    x.fillStyle = band; x.fillRect(0, 0, 256, 30);
+    x.fillStyle = '#94a3b8';
+    [[48, 150], [72, 190], [96, 110]].forEach(p => x.fillRect(24, p[0], p[1], 9));
+    return new T.MeshPhongMaterial({ map: new T.CanvasTexture(c), shininess: 10 });
+  }
+  function wrapLabel(r, h, y, band) {
+    const m = new T.Mesh(
+      new T.CylinderGeometry(r, r, h, 36, 1, true, -0.5 * Math.PI, Math.PI), labelMat(band));
+    m.position.y = y;
+    return m;
+  }
+  function capsule(r, len, cA, cB) {
+    const g = new T.Group(), half = len / 2;
+    const body = cyl(r, r, half, 24), ball = new T.SphereGeometry(r, 24, 12);
+    const a = mat(cA, 90), b = mat(cB, 90);
+    g.add(mesh(body, a, 0, half / 2, 0), mesh(ball, a, 0, half, 0),
+          mesh(body, b, 0, -half / 2, 0), mesh(ball, b, 0, -half, 0));
+    return g;
+  }
+
+  // ----- 場景：櫃枱、牆、藥架、診所十字 -----
+  (function room() {
+    const c = document.createElement('canvas'); c.width = c.height = 256;
+    const x = c.getContext('2d');
+    x.fillStyle = '#d9a66b'; x.fillRect(0, 0, 256, 256);
+    let s = 11; const rnd = () => (s = (s * 16807) % 2147483647) / 2147483647;
+    for (let n = 0; n < 70; n++) {
+      x.fillStyle = `rgba(120,72,30,${0.04 + rnd() * 0.08})`;
+      x.fillRect(rnd() * 256, rnd() * 256, 40 + rnd() * 160, 1 + rnd() * 2);
+    }
+    x.fillStyle = 'rgba(90,50,20,.35)';
+    for (let y = 0; y < 256; y += 64) x.fillRect(0, y, 256, 2);
+    const wood = new T.CanvasTexture(c);
+    wood.wrapS = wood.wrapT = T.RepeatWrapping; wood.repeat.set(16, 12);
+
+    const desk = new T.Mesh(new T.PlaneGeometry(80, 60), new T.MeshLambertMaterial({ map: wood }));
+    desk.rotation.x = -Math.PI / 2; desk.position.z = 25; desk.receiveShadow = true;
+    scene.add(desk);
+
+    const wall = new T.Mesh(new T.PlaneGeometry(80, 24), new T.MeshLambertMaterial({ color: 0xdcebf7 }));
+    wall.position.set(0, 12, -5);
+    scene.add(wall);
+    const band = new T.Mesh(new T.BoxGeometry(80, 0.9, 0.06), new T.MeshLambertMaterial({ color: 0xb9d4ea }));
+    band.position.set(0, 0.45, -4.97);
+    scene.add(band);
+
+    // 藥架和上面的藥盒、藥瓶
+    const shelf = new T.Mesh(new T.BoxGeometry(22, 0.14, 1), mat(0xf8fafc, 20));
+    shelf.position.set(0, 2.7, -4.45);
+    scene.add(shelf);
+    const pastel = [0xfbb6ce, 0x9ae6b4, 0x90cdf4, 0xfbd38d, 0xd6bcfa, 0xfeb2b2, 0x81e6d9];
+    for (let n = 0; n < 14; n++) {
+      const col = pastel[n % pastel.length], px = -9.75 + n * 1.5;
+      let it;
+      if (n % 2 === 0) {
+        const w = 0.7 + rnd() * 0.3, h = 0.5 + rnd() * 0.3;
+        it = new T.Mesh(new T.BoxGeometry(w, h, 0.5), mat(col, 20));
+        it.position.set(px, 2.77 + h / 2, -4.45);
+      } else {
+        it = new T.Group();
+        const b = new T.Mesh(cyl(0.26, 0.26, 0.6, 20), mat(col, 60)); b.position.y = 0.3;
+        const cp = new T.Mesh(cyl(0.16, 0.16, 0.16, 16), mat(0xffffff, 40)); cp.position.y = 0.68;
+        it.add(b, cp);
+        it.position.set(px, 2.77, -4.45);
+      }
+      scene.add(it);
+    }
+
+    // 牆上的診所十字
+    const plate = new T.Mesh(cyl(0.7, 0.7, 0.06, 40), mat(0xffffff, 20));
+    plate.rotation.x = Math.PI / 2; plate.position.set(-3.1, 1.65, -4.9);
+    const green = mat(0x38a169, 30);
+    const c1 = new T.Mesh(new T.BoxGeometry(0.85, 0.27, 0.08), green);
+    const c2 = new T.Mesh(new T.BoxGeometry(0.27, 0.85, 0.08), green);
+    c1.position.set(-3.1, 1.65, -4.84); c2.position.copy(c1.position);
+    scene.add(plate, c1, c2);
+  })();
+
+  // ----- 六種藥物的模型（底部在 y = 0） -----
+  const BUILD = {
+    pill() {
+      const g = new T.Group(), white = mat(0xf4f6f8);
+      g.add(mesh(cyl(0.62, 0.62, 1.5, 40), white, 0, 0.75, 0),
+            mesh(cyl(0.5, 0.62, 0.12, 40), white, 0, 1.56, 0),
+            mesh(cyl(0.52, 0.52, 0.42, 40), mat(0x2b6cb0), 0, 1.83, 0),
+            wrapLabel(0.632, 0.95, 0.75, '#2b6cb0'));
+      const a = capsule(0.17, 0.46, 0xef4444, 0xffffff);
+      a.position.set(0.95, 0.17, 0.5); a.rotation.set(0, 0.6, Math.PI / 2);
+      const b = capsule(0.17, 0.46, 0xef4444, 0xffffff);
+      b.position.set(-0.9, 0.17, 0.65); b.rotation.set(0, -0.9, Math.PI / 2);
+      g.add(a, b);
+      return g;
+    },
+    syrup() {
+      const g = new T.Group(), glass = mat(0xa8500f, 110);
+      g.add(mesh(cyl(0.7, 0.7, 1.5, 40), glass, 0, 0.75, 0),
+            mesh(cyl(0.3, 0.7, 0.35, 40), glass, 0, 1.675, 0),
+            mesh(cyl(0.3, 0.3, 0.2, 32), glass, 0, 1.95, 0),
+            mesh(cyl(0.38, 0.38, 0.38, 32), mat(0xf8fafc), 0, 2.2, 0),
+            wrapLabel(0.712, 0.9, 0.75, '#c05621'));
+      return g;
+    },
+    lozenge() {
+      const g = new T.Group(), candy = mat(0xf6ad55, 110);
+      g.add(mesh(new T.BoxGeometry(1.7, 1.05, 0.5), mat(0x2f855a, 30), 0, 0.525, -0.25),
+            flat(1.3, 0.65, labelMat('#2f855a'), 0, 0.55, 0.006));
+      [[-0.5, 0.45], [0.05, 0.62], [0.55, 0.4]].forEach(p => {
+        const s = mesh(new T.SphereGeometry(0.24, 24, 12), candy, p[0], 0.096, p[1]);
+        s.scale.y = 0.4;
+        g.add(s);
+      });
+      return g;
+    },
+    cream() {
+      // 藥膏管：蓋在下面，尾部向上壓扁
+      const c = document.createElement('canvas'); c.width = 512; c.height = 256;
+      const x = c.getContext('2d');
+      x.fillStyle = '#eef2f7'; x.fillRect(0, 0, 512, 256);
+      x.fillStyle = '#319795'; x.fillRect(0, 196, 512, 60);
+      [0, 256, 512].forEach(cx => {
+        x.fillStyle = '#ffffff'; x.fillRect(cx - 70, 50, 140, 120);
+        x.fillStyle = '#319795'; x.fillRect(cx - 70, 50, 140, 26);
+        x.fillStyle = '#94a3b8';
+        x.fillRect(cx - 54, 92, 100, 9); x.fillRect(cx - 54, 116, 80, 9); x.fillRect(cx - 54, 140, 96, 9);
+      });
+      const geo = new T.CylinderGeometry(0.7, 0.7, 3, 40, 12);
+      const pos = geo.attributes.position, nor = geo.attributes.normal;
+      for (let k = 0; k < pos.count; k++) {
+        const s = Math.max(0, Math.min(1, (1.5 - pos.getY(k)) / 2.25));
+        const e = s * s * (3 - 2 * s);
+        const sx = 1.3 - 0.3 * e, sz = 0.06 + 0.94 * e;
+        pos.setX(k, pos.getX(k) * sx);
+        pos.setZ(k, pos.getZ(k) * sz);
+        const nx = nor.getX(k) / sx, ny = nor.getY(k), nz = nor.getZ(k) / sz;
+        const l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        nor.setXYZ(k, nx / l, ny / l, nz / l);
+      }
+      pos.needsUpdate = true; nor.needsUpdate = true;
+      const inner = new T.Group();
+      inner.add(mesh(geo, new T.MeshPhongMaterial({ map: new T.CanvasTexture(c), shininess: 60 })),
+                mesh(cyl(0.7, 0.5, 0.2, 40), mat(0xeef2f7, 60), 0, -1.6, 0),
+                mesh(cyl(0.5, 0.55, 0.6, 36), mat(0x2c7a7b, 60), 0, -2.0, 0),
+                mesh(new T.BoxGeometry(1.84, 0.2, 0.1), mat(0xcbd5e1, 60), 0, 1.56, 0));
+      inner.position.y = 2.3;
+      const g = new T.Group();
+      g.add(inner);
+      g.scale.setScalar(0.62);
+      return g;
+    },
+    eye() {
+      const g = new T.Group(), body = mat(0xe6f6ff, 100);
+      g.add(mesh(cyl(0.42, 0.42, 0.9, 32), body, 0, 0.45, 0),
+            mesh(cyl(0.2, 0.42, 0.22, 32), body, 0, 1.01, 0),
+            mesh(cyl(0.17, 0.2, 0.53, 24), mat(0x3182ce), 0, 1.385, 0),
+            wrapLabel(0.428, 0.6, 0.45, '#3182ce'));
+      g.scale.setScalar(1.3);
+      return g;
+    },
+    patch() {
+      const g = new T.Group(), skin = mat(0xf3d9b1, 10);
+      g.add(mesh(new T.BoxGeometry(1.5, 1.9, 0.4), mat(0xdd6b20, 30), -0.1, 0.95, -0.35),
+            flat(1.15, 0.58, labelMat('#dd6b20'), -0.1, 1.3, -0.144),
+            flat(0.9, 0.5, skin, -0.1, 0.5, -0.144));
+      const back = mesh(new T.BoxGeometry(1.08, 0.012, 0.78), mat(0xffffff, 10), 0.3, 0.006, 0.7);
+      const pad = mesh(new T.BoxGeometry(1.0, 0.03, 0.7), skin, 0.3, 0.02, 0.7);
+      back.rotation.y = pad.rotation.y = 0.35;
+      g.add(back, pad);
+      return g;
+    },
+    box() {                             // 其他藥物代號用的普通藥盒
+      const g = new T.Group();
+      g.add(mesh(new T.BoxGeometry(1.3, 1.7, 0.6), mat(0xf4f6f8, 30), 0, 0.85, 0),
+            flat(1.0, 0.5, labelMat('#805ad5'), 0, 1.05, 0.306));
+      return g;
+    }
+  };
+  const pool = {};
+  function getModel(kind, nth) {
+    const list = pool[kind] || (pool[kind] = []);
+    if (!list[nth]) list[nth] = (BUILD[kind] || BUILD.box)();
+    return list[nth];
+  }
+
+  // ----- 托盤、放大鏡、彩紙 -----
+  const stageG = new T.Group(); scene.add(stageG);
+  const tray = mesh(cyl(1.55, 1.6, 0.08, 48), mat(0xf8fafc, 30), 0, 0.04, 0);
+  tray.receiveShadow = true; tray.visible = false;
+  scene.add(tray);
+
+  const glass = new T.Group();
+  const dark = mat(0x2d3748, 60);
+  const handle = new T.Mesh(cyl(0.07, 0.07, 0.8, 16), dark);
+  handle.position.set(0.672, -0.672, 0); handle.rotation.z = -0.75 * Math.PI;
+  glass.add(new T.Mesh(new T.TorusGeometry(0.5, 0.06, 12, 40), dark), handle,
+            new T.Mesh(new T.CircleGeometry(0.5, 32), new T.MeshPhongMaterial({
+              color: 0xbfe3ff, transparent: true, opacity: 0.25, shininess: 120,
+              depthWrite: false, side: T.DoubleSide })));
+  glass.visible = false;
+  scene.add(glass);
+
+  const bits = [];
+  const bitGeo = new T.BoxGeometry(0.14, 0.14, 0.02);
+  ['#f56565', '#ed8936', '#ecc94b', '#48bb78', '#4299e1', '#9f7aea'].forEach(col => {
+    const m = new T.MeshBasicMaterial({ color: col });
+    for (let n = 0; n < 6; n++) {
+      const b = new T.Mesh(bitGeo, m); b.visible = false; scene.add(b);
+      bits.push({ mesh: b, v: new T.Vector3(), w: new T.Vector3() });
+    }
+  });
+
+  // ----- 狀態 -----
+  let cur = '', mode = 'row', actors = [], done = false, refit = true;
+  let now = 0, last = 0, lastW = 0, lastH = 0;
+  let auto = 0, dragRot = 0, dragging = false, px = 0, burst = -9, bitsOn = false;
+
+  function show(m, kinds, opts) {
+    opts = opts || {};
+    done = !!opts.done;
+    const key = m + '|' + kinds.join(',');
+    if (key === cur) return;
+    cur = key; mode = m; auto = 0; dragRot = 0; refit = true;
+    actors.forEach(a => stageG.remove(a.holder));
+    const seen = {};
+    actors = kinds.map((k, n) => {
+      const nth = seen[k] || 0; seen[k] = nth + 1;
+      const holder = new T.Group(), spinner = new T.Group();
+      spinner.add(getModel(k, nth)); holder.add(spinner); stageG.add(holder);
+      holder.scale.setScalar(0.001);
+      return { holder, spinner, x: (n - (kinds.length - 1) / 2) * GAP,
+               born: now + 0.05 + n * 0.12, hop: -9, shake: -9 };
+    });
+    tray.visible = (m === 'single');
+    if (opts.party) {
+      actors.forEach((a, n) => { a.hop = now + 0.7 + n * 0.2; });
+      celebrate();
+    }
+  }
+  function hop() { if (actors[0]) actors[0].hop = now; }
+  function shake() { if (actors[0]) actors[0].shake = now; }
+  function celebrate() {
+    done = true; burst = now; bitsOn = true;
+    if (mode === 'single' && actors[0]) actors[0].hop = now;
+    const half = mode === 'single' ? 0.3 : (actors.length - 1) * GAP / 2;
+    bits.forEach(b => {
+      b.mesh.visible = true;
+      b.mesh.position.set((Math.random() * 2 - 1) * half, 2.3 + Math.random() * 0.4, 0.4);
+      b.v.set((Math.random() * 2 - 1) * 2.6, 2.5 + Math.random() * 3.5, (Math.random() * 2 - 1) * 1.2);
+      b.w.set(Math.random() * 8, Math.random() * 8, Math.random() * 8);
+    });
+  }
+
+  // 鏡頭：藥物頁把藥物放在左邊空位的正中，其他頁把一排藥物放在正中
+  function fit(w, h) {
+    R.setSize(w, h, false);
+    cam.aspect = w / h;
+    let frac = 0.5;
+    const spot = document.getElementById('spot');
+    if (mode === 'single' && spot && spot.offsetWidth > 0) {
+      frac = (spot.offsetLeft + spot.offsetWidth / 2) / w;
+    }
+    frac = Math.max(0.15, Math.min(0.5, frac));
+    const span = mode === 'single' ? 1.9 / frac : (actors.length - 1) * GAP + 3.2;
+    const tall = mode === 'single' ? 4.4 : 3.9;
+    const d = Math.max(span / (2 * TAN * cam.aspect), tall / (2 * TAN));
+    cam.position.copy(TARGET).addScaledVector(DIR, d);
+    cam.lookAt(TARGET);
+    if (frac < 0.49) cam.setViewOffset(w, h, Math.round((0.5 - frac) * w), 0, w, h);
+    else cam.clearViewOffset();
+    cam.updateProjectionMatrix();
+  }
+
+  // 左右拖動可以轉動藥物；上下掃仍然是捲動頁面
+  canvas.addEventListener('pointerdown', e => {
+    dragging = true; px = e.clientX;
+    try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  });
+  canvas.addEventListener('pointermove', e => {
+    if (!dragging) return;
+    dragRot += (e.clientX - px) * 0.012; px = e.clientX;
+  });
+  ['pointerup', 'pointercancel', 'pointerleave'].forEach(n =>
+    canvas.addEventListener(n, () => { dragging = false; }));
+
+  function frame(ts) {
+    requestAnimationFrame(frame);
+    const dt = Math.min(Math.max((ts - last) / 1000, 0), 0.05); last = ts;
+    if (!document.body.classList.contains('three-on') || !document.body.contains(el)) return;
+    const w = el.clientWidth, h = el.clientHeight;
+    if (!w || !h) return;
+    now += dt;
+    if (refit || w !== lastW || h !== lastH) { refit = false; lastW = w; lastH = h; fit(w, h); }
+
+    if (mode === 'single' && !dragging) auto += dt * 0.45;
+    const baseY = mode === 'single' ? 0.08 : 0;
+    actors.forEach((a, n) => {
+      const u = Math.max(0, Math.min(1, (now - a.born) / 0.45)), k = u - 1;
+      a.holder.scale.setScalar(Math.max(0.001, 1 + 2.70158 * k * k * k + 1.70158 * k * k));
+      let x = a.x, y = baseY;
+      const hp = (now - a.hop) / 0.5;
+      if (hp > 0 && hp < 1) y += 2.2 * hp * (1 - hp);
+      const sh = (now - a.shake) / 0.45;
+      if (sh > 0 && sh < 1) x += Math.sin(sh * Math.PI * 6) * 0.14 * (1 - sh);
+      a.holder.position.set(x, y, 0);
+      a.spinner.rotation.y = mode === 'single'
+        ? auto + dragRot
+        : dragRot + Math.sin(now * 0.7 + n * 1.3) * 0.4;
+    });
+
+    // 放大鏡：未找齊時在藥物前面慢慢檢查
+    glass.visible = (mode === 'single' && !done);
+    if (glass.visible) {
+      glass.position.set(Math.sin(now * 0.7) * 0.6, 1.3 + Math.sin(now * 1.1) * 0.35, 1.5);
+      glass.rotation.y = Math.sin(now * 0.7) * 0.25;
+    }
+
+    // 彩紙
+    if (bitsOn) {
+      if (now - burst > 2.2) {
+        bitsOn = false;
+        bits.forEach(b => { b.mesh.visible = false; });
+      } else {
+        bits.forEach(b => {
+          const p = b.mesh.position;
+          if (p.y <= 0.02 && b.v.y <= 0) return;      // 已落在櫃枱上
+          b.v.y -= 9 * dt;
+          p.addScaledVector(b.v, dt);
+          b.mesh.rotation.x += b.w.x * dt; b.mesh.rotation.y += b.w.y * dt; b.mesh.rotation.z += b.w.z * dt;
+          if (p.y < 0.02) { p.y = 0.02; b.v.set(0, 0, 0); }
+        });
+      }
+    }
+    R.render(scene, cam);
+  }
+  requestAnimationFrame(frame);
+
+  return { el, show, hop, shake, celebrate };
+}
+
+function start3d() {
+  if (!window.THREE || S3) return;
+  try { S3 = build3d(); }
+  catch (err) { S3 = null; if (window.console) console.warn('立體場景未能啟動，改用平面版。', err); return; }
+  applyFx();
+}
+function loadScript(src, ok, fail) {
+  const s = document.createElement('script');
+  s.src = src; s.onload = ok; s.onerror = fail;
+  document.head.appendChild(s);
+}
+function fromCdn() {
+  loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', start3d, () => {});
+}
+
+load();
+render();
+// 先找同一資料夾的 three.min.js（離線可用），找不到才上網載入
+loadScript('three.min.js', () => (window.THREE ? start3d() : fromCdn()), fromCdn);
+</script>
+</body>
+</html>
