@@ -1,0 +1,794 @@
+<!DOCTYPE html>
+<html lang="zh-Hant-HK">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>健康可貴｜藥物標籤（教師版・立體）</title>
+<style>
+:root{
+  --teal:#0f766e; --teal-dark:#134e4a;
+  --bg:#f0fdfa; --ink:#1f2937;
+  --ans:#b91c1c; --ans-bg:#fff7ed; --ans-border:#fdba74;
+  --note-bg:#fef9c3; --note-border:#eab308;
+  --shadow:0 .3em .8em rgba(15,118,110,.2);
+}
+*{box-sizing:border-box;margin:0;padding:0}
+html,body{height:100%;background:#111;color:var(--ink);
+  font-family:"Microsoft JhengHei","PingFang TC","Noto Sans TC","Heiti TC",sans-serif}
+body{display:flex;align-items:center;justify-content:center;overflow:hidden}
+
+/* 16:9 舞台，字體大小隨畫面縮放 */
+.stage{position:relative;width:min(100vw,177.78vh);height:min(56.25vw,100vh);
+  font-size:min(1.6vw,2.844vh);background:var(--bg);overflow:hidden;perspective:75em}
+
+/* 封面底色和立體背景 */
+.backdrop{position:absolute;top:0;left:0;right:0;bottom:0;opacity:0;transition:opacity .6s;
+  background:linear-gradient(135deg,var(--teal) 0%,var(--teal-dark) 100%)}
+.stage.on-cover .backdrop{opacity:1}
+#bg3d{position:absolute;top:0;left:0;width:100%;height:100%;opacity:0;
+  transition:opacity .6s;pointer-events:none}
+body.three-on #bg3d{opacity:.28}
+body.three-on .stage.on-cover #bg3d{opacity:1}
+
+/* 投影片：立體翻頁 */
+.slide{position:absolute;top:0;left:0;right:0;bottom:0;display:flex;
+  flex-direction:column;padding:1.6em 3.2em 3.8em;cursor:pointer;
+  opacity:0;visibility:hidden;
+  transform:translateX(12%) rotateY(-35deg) scale(.85);
+  transition:opacity .55s ease,transform .55s ease,visibility 0s linear .55s}
+.slide.past{transform:translateX(-12%) rotateY(35deg) scale(.85)}
+.slide.active{opacity:1;visibility:visible;transform:none;
+  transition:opacity .55s ease,transform .55s ease,visibility 0s}
+body.flat .slide{transition:none;transform:none}
+
+.tag{align-self:flex-start;background:var(--teal);color:#fff;font-weight:bold;
+  font-size:1em;padding:.3em 1em;border-radius:2em;margin-bottom:.9em;box-shadow:var(--shadow)}
+.tag.pre{background:#64748b}
+.tag.engage{background:#c2410c}
+.tag.explore{background:#1d4ed8}
+.tag.sum{background:#15803d}
+
+h2{font-size:2.3em;line-height:1.4;color:var(--teal-dark);margin-bottom:.7em}
+h2.q{font-size:1.9em;margin-bottom:.6em}
+p.lead{font-size:1.5em;line-height:1.6;margin-bottom:.6em}
+
+/* 答案框：立體翻出 */
+.answer{position:relative;background:var(--ans-bg);border:.15em solid var(--ans-border);
+  border-radius:.8em;padding:1em 1.4em;font-size:1.6em;line-height:1.7;
+  box-shadow:var(--shadow);perspective:60em}
+.answer .content{opacity:0;color:var(--ans);transform:rotateX(-80deg);transform-origin:50% 0;
+  transition:opacity .45s,transform .45s}
+.answer::before{content:"按一下顯示答案";position:absolute;top:0;left:0;right:0;bottom:0;
+  display:flex;align-items:center;justify-content:center;color:#9ca3af;font-size:1em}
+.slide.revealed .answer .content{opacity:1;transform:none}
+.slide.revealed .answer::before{display:none}
+body.flat .answer .content{transform:none;transition:opacity .3s}
+.answer strong{font-size:1.15em}
+.answer ul{margin:.3em 0 0 1.4em}
+
+/* 三格卡片 */
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:.8em;margin-top:.6em}
+.card{background:#fff;border:.1em solid var(--ans-border);border-radius:.6em;
+  padding:.6em .5em;text-align:center;font-size:.9em;line-height:1.5;box-shadow:var(--shadow)}
+.card b{display:block;color:var(--ink)}
+
+/* 清單 */
+.list{list-style:none;font-size:1.8em;line-height:1.5}
+.list li{background:#fff;border-left:.4em solid var(--teal);border-radius:.4em;
+  padding:.5em 1em;margin-bottom:.6em;box-shadow:var(--shadow)}
+
+/* 影片連結 */
+a.btn{align-self:flex-start;display:inline-block;background:var(--teal);color:#fff;
+  font-size:1.5em;font-weight:bold;text-decoration:none;padding:.5em 1.4em;border-radius:.5em;
+  box-shadow:var(--shadow)}
+
+/* 引起動機：立體藥物（three.js） */
+.meds3d{display:none;width:46em;margin:0 auto;cursor:grab}
+body.three-on .meds3d{display:block}
+#hero3d{display:block;width:100%;height:14em;touch-action:none}
+.caps{display:grid;grid-template-columns:repeat(3,1fr);text-align:center;
+  font-size:1.6em;font-weight:bold}
+.hint{text-align:center;font-size:1em;color:#64748b;margin-top:.3em}
+
+/* 引起動機：平面藥物（沒有 three.js 時使用） */
+.meds{display:flex;justify-content:center;gap:5em;margin-top:.5em}
+body.three-on .meds{display:none}
+.med{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;height:12em}
+.med .cap{font-size:1.6em;font-weight:bold;margin-top:.6em}
+.pill{width:7em;height:3em;border-radius:1.5em;border:.15em solid #475569;
+  background:linear-gradient(90deg,#f87171 50%,#fff 50%);transform:rotate(-20deg);margin-bottom:1.6em}
+.bottle-cap{width:2.4em;height:1.2em;background:#475569;border-radius:.3em .3em 0 0}
+.bottle{width:5em;height:7em;background:#b45309;border:.15em solid #475569;border-radius:.6em;
+  display:flex;align-items:center;justify-content:center}
+.tube{width:3.6em;height:7em;background:#e2e8f0;border:.15em solid #475569;
+  border-radius:.3em .3em 1.2em 1.2em;display:flex;align-items:center;justify-content:center}
+.tube-cap{width:1.6em;height:1.2em;background:#475569;border-radius:0 0 .3em .3em}
+.blank{width:80%;height:45%;background:#fff;border:.1em dashed #94a3b8;
+  display:flex;align-items:center;justify-content:center;color:#94a3b8;font-weight:bold;font-size:1.5em}
+
+/* 活動一：示意標籤 */
+.row{display:flex;gap:1.5em;align-items:flex-start}
+.row .labels{display:flex;gap:1em}
+.row .answer{flex:1;font-size:1.3em}
+.rx{width:15em;min-height:10em;background:#fff;border:.12em solid #475569;border-radius:.5em;
+  overflow:hidden;font-size:1.1em;line-height:1.6;box-shadow:.3em .5em 1em rgba(0,0,0,.22)}
+.rx-head{background:#475569;color:#fff;font-weight:bold;text-align:center;padding:.2em}
+.rx p{padding:.15em .8em;border-bottom:.06em dotted #cbd5e1}
+.rx p span{display:inline-block;width:5em;color:#64748b}
+.rx p.small{font-size:.8em;border-bottom:0;padding-top:.5em}
+.photo{max-width:100%;max-height:14em;border-radius:.5em}
+
+/* 活動二：分組表 */
+table.groups{width:100%;border-collapse:collapse;background:#fff;font-size:1.1em;
+  line-height:1.35;box-shadow:var(--shadow)}
+.groups th,.groups td{border:.08em solid #93c5fd;padding:.25em .6em;text-align:left}
+.groups th{background:#1d4ed8;color:#fff}
+.groups th:first-child,.groups td:first-child{text-align:center;width:4em;font-weight:bold}
+.miss{color:var(--ans);font-weight:bold;opacity:0;transition:opacity .3s}
+.slide.revealed .miss{opacity:1}
+.tip{margin-top:.5em;font-size:1em;color:#9ca3af;text-align:center}
+.slide.revealed .tip{visibility:hidden}
+
+/* 解釋：匯報問題 */
+.asks{display:grid;grid-template-columns:1fr 1fr;gap:1.2em}
+.ask{background:#fff;border:.15em solid #d8b4fe;border-radius:.8em;padding:1em 1.2em;
+  font-size:1.8em;line-height:1.6;box-shadow:var(--shadow)}
+.ask b{display:block;color:#7e22ce;font-size:1.3em}
+
+/* 總結：六項資料 */
+.chips{display:grid;grid-template-columns:repeat(3,1fr);gap:.6em}
+.chip{background:#fff;border:.1em solid var(--ans-border);border-radius:.6em;
+  padding:.5em;text-align:center;font-weight:bold;box-shadow:var(--shadow)}
+.final{margin-top:.7em;text-align:center;font-weight:bold;color:var(--teal-dark)}
+
+/* 教師提示 */
+.note{display:none;margin-top:auto;background:var(--note-bg);
+  border-left:.4em solid var(--note-border);border-radius:.4em;
+  padding:.5em 1em;font-size:.95em;line-height:1.55;color:#713f12}
+body.notes-on .note{display:block}
+
+/* 封面 */
+.slide.cover{align-items:center;justify-content:center;text-align:center;color:#fff}
+.cover .small{font-size:1.4em;letter-spacing:.08em;opacity:.95;line-height:1.7;
+  text-shadow:0 .1em .4em rgba(0,0,0,.4)}
+.cover h1{font-size:4.6em;margin:.2em 0 .25em;text-shadow:0 .08em .3em rgba(0,0,0,.4)}
+.cover .badge{background:#fff;color:var(--teal-dark);font-weight:bold;
+  padding:.3em 1.2em;border-radius:2em;font-size:1.3em;box-shadow:0 .3em .8em rgba(0,0,0,.3)}
+.cover .info{margin-top:1.2em;font-size:1.2em;opacity:.95;text-shadow:0 .1em .4em rgba(0,0,0,.4)}
+.cover .keys{margin-top:1.6em;font-size:.9em;opacity:.85;line-height:1.8}
+
+/* 控制列 */
+.bar{position:absolute;left:0;right:0;bottom:0;height:3em;background:var(--teal-dark);
+  display:flex;align-items:center;gap:.6em;padding:0 1em;color:#fff;z-index:5}
+.bar button{font:inherit;font-size:.9em;border:0;border-radius:.4em;cursor:pointer;
+  padding:.35em .9em;background:#fff;color:var(--teal-dark);font-weight:bold}
+.bar button:disabled{opacity:.4;cursor:default}
+.bar button.on{background:#fde047}
+.bar .count{font-size:.95em;min-width:4.5em;text-align:center}
+.bar .space{flex:1}
+
+/* 列印：每頁一張，答案和教師提示全部顯示，不印立體效果 */
+@media print{
+  html,body{height:auto;background:#fff;overflow:visible;display:block}
+  .stage{width:100%;height:auto;font-size:9.5pt;overflow:visible;perspective:none}
+  .slide{position:relative;min-height:17cm;padding:1.5em 2em;
+    opacity:1 !important;visibility:visible !important;transform:none !important;
+    page-break-after:always;break-after:page}
+  .slide.cover{background:linear-gradient(135deg,var(--teal) 0%,var(--teal-dark) 100%)}
+  .answer .content{opacity:1 !important;transform:none !important}
+  .miss{opacity:1 !important}
+  .answer::before{display:none !important}
+  .note{display:block !important}
+  .meds{display:flex !important}
+  .backdrop,#bg3d,.meds3d,.bar,.tip,.cover .keys{display:none !important}
+  *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+}
+</style>
+</head>
+<body>
+<div class="stage on-cover" id="stage">
+
+  <div class="backdrop"></div>
+  <canvas id="bg3d"></canvas>
+
+  <!-- 1 封面 -->
+  <section class="slide cover">
+    <p class="small">胡素貞博士紀念學校　2026至2027年度　科學科<br>單元一　健康可貴</p>
+    <h1>藥物標籤</h1>
+    <p class="badge">教師版</p>
+    <p class="info">授課者：李澤宇　｜　7-12-2026　｜　35 分鐘</p>
+    <p class="keys">
+      → 或空白鍵：顯示答案／下一頁　　←：上一頁<br>
+      A：顯示或隱藏答案　　N：教師提示　　D：3D 效果　　F：全螢幕
+    </p>
+  </section>
+
+  <!-- 2 學習目標 -->
+  <section class="slide">
+    <span class="tag">學習目標</span>
+    <h2>今天我們會學習</h2>
+    <ul class="list">
+      <li>認識藥物標籤</li>
+      <li>認識藥物標籤的重要性及應用</li>
+    </ul>
+    <p class="note">課堂流程：引起動機 5 分鐘 → 探索 20 分鐘 → 解釋 5 分鐘 → 闡述 4 分鐘 → 總結 1 分鐘（共 35 分鐘）。學生已有知識：不同類型藥物的作用。</p>
+  </section>
+
+  <!-- 3 預習 -->
+  <section class="slide">
+    <span class="tag pre">預習回顧</span>
+    <h2>你在家看了影片嗎？</h2>
+    <p class="lead">影片教我們怎樣正確使用藥物？</p>
+    <a class="btn" href="https://www.youtube.com/watch?v=_sZfsNDuhTg" target="_blank" rel="noopener">▶ 開啟預習影片</a>
+    <p class="note">教師提示：預習不佔課時，簡單問一兩位學生即可，也可略過此頁。創意力訓練：敏覺力。</p>
+  </section>
+
+  <!-- 4 引起動機：提問 -->
+  <section class="slide" id="heroSlide">
+    <h2>這些藥物都沒有標籤，你願意使用嗎？</h2>
+    <div class="meds3d">
+      <canvas id="hero3d"></canvas>
+      <div class="caps"><span>藥丸</span><span>藥水</span><span>藥膏</span></div>
+      <p class="hint">左右拖動可以轉動藥物，看看有沒有標籤資料</p>
+    </div>
+    <div class="meds">
+      <div class="med"><div class="pill"></div><div class="cap">藥丸</div></div>
+      <div class="med"><div class="bottle-cap"></div><div class="bottle"><div class="blank">？</div></div><div class="cap">藥水</div></div>
+      <div class="med"><div class="tube"><div class="blank">？</div></div><div class="tube-cap"></div><div class="cap">藥膏</div></div>
+    </div>
+    <p class="note">教師提示：先讓學生舉手表態，再請學生說出原因，帶出藥物標籤的重要性。可拖動立體藥物，讓學生看到每一面都沒有資料。創意力訓練：創意提問。</p>
+  </section>
+
+  <!-- 5 引起動機：後果 -->
+  <section class="slide">
+    <h2>藥物沒有標籤，會出現甚麼後果？</h2>
+    <div class="answer"><div class="content">
+      <ul>
+        <li>胡亂吃藥</li>
+        <li>不知道用藥時間</li>
+        <li>不知道藥物名字</li>
+        <li>不知道注意事項</li>
+      </ul>
+    </div></div>
+    <p class="note">教師提示：先讓學生自由回答，再顯示四點作小結。</p>
+  </section>
+
+  <!-- 6 活動一 情境一 -->
+  <section class="slide">
+    <span class="tag explore">活動一　情境一</span>
+    <h2 class="q">如果全家人都在看醫生，怎知道這包藥是誰的？</h2>
+    <div class="row">
+      <div class="labels">
+        <div class="rx">
+          <div class="rx-head">藥物標籤</div>
+          <p><span>藥名</span>退燒藥</p>
+        </div>
+      </div>
+      <div class="answer"><div class="content">
+        <strong>不知道。</strong><br>
+        這張標籤只有藥名，沒有病人姓名，可能會用了別人的藥。
+      </div></div>
+    </div>
+    <p class="note">教師提示：情境一「只有藥名」。先問「這些標籤有甚麼不同問題？」，再問頁上的問題。</p>
+  </section>
+
+  <!-- 7 活動一 情境二 -->
+  <section class="slide">
+    <span class="tag explore">活動一　情境二</span>
+    <h2 class="q">藥水那張標籤底部的小字寫了甚麼？為甚麼藥丸那張沒有寫？</h2>
+    <div class="row">
+      <div class="labels">
+        <div class="rx">
+          <div class="rx-head">藥水</div>
+          <p><span>病人姓名</span>陳小明</p>
+          <p><span>藥名</span>傷風藥水</p>
+          <p><span>用法</span>口服</p>
+          <p><span>份量</span>每次 5 毫升</p>
+          <p><span>次數</span>每日 3 次</p>
+          <p class="small">注意事項：服後可能會想睡覺</p>
+        </div>
+        <div class="rx">
+          <div class="rx-head">藥丸</div>
+          <p><span>病人姓名</span>陳小明</p>
+          <p><span>藥名</span>止痛藥丸</p>
+          <p><span>用法</span>口服</p>
+          <p><span>份量</span>每次 1 粒</p>
+          <p><span>次數</span>每日 3 次</p>
+        </div>
+      </div>
+      <div class="answer"><div class="content">
+        藥水的小字是<strong>注意事項</strong>。<br>
+        藥丸的標籤漏了注意事項，我們便不知道用藥時要小心甚麼。
+      </div></div>
+    </div>
+    <p class="note">教師提示：情境二「漏了注意事項」。可請學生讀出藥水標籤底部的小字。</p>
+  </section>
+
+  <!-- 8 活動一 情境三 -->
+  <section class="slide">
+    <span class="tag explore">活動一　情境三</span>
+    <h2 class="q">知道是咳藥水，但要喝多少？標籤有沒有說？</h2>
+    <div class="row">
+      <div class="labels">
+        <div class="rx">
+          <div class="rx-head">藥水</div>
+          <p><span>病人姓名</span>陳小明</p>
+          <p><span>藥名</span>咳藥水</p>
+          <p><span>用法</span>口服</p>
+          <p><span>次數</span>每日 3 次</p>
+          <p class="small">注意事項：服後可能會想睡覺</p>
+        </div>
+      </div>
+      <div class="answer"><div class="content">
+        <strong>沒有說。</strong><br>
+        這張標籤漏了份量，不知道每次要喝多少，可能喝得太多或太少。
+      </div></div>
+    </div>
+    <p class="note">教師提示：情境三「漏了份量」。小結：標籤缺了任何一項資料，都可能令人用錯藥。</p>
+  </section>
+
+  <!-- 9 活動二 -->
+  <section class="slide">
+    <span class="tag explore">活動二</span>
+    <h2 class="q">分組任務：用 iPad 找出每張藥物標籤缺了甚麼資料</h2>
+    <table class="groups">
+      <tr><th>組別</th><th>藥物一</th><th>藥物二</th><th>藥物三</th></tr>
+      <tr><td>1</td><td>藥丸<span class="miss">（缺次數）</span></td><td>藥膏<span class="miss">（缺用法）</span></td><td>眼藥水<span class="miss">（缺份量、注意事項）</span></td></tr>
+      <tr><td>2</td><td>藥水<span class="miss">（缺病人姓名）</span></td><td>滴耳藥水<span class="miss">（缺份量、注意事項）</span></td><td>藥貼<span class="miss">（缺次數）</span></td></tr>
+      <tr><td>3</td><td>膠囊<span class="miss">（缺注意事項）</span></td><td>噴鼻劑<span class="miss">（缺份量）</span></td><td>漱口藥水<span class="miss">（缺病人姓名、次數）</span></td></tr>
+      <tr><td>4</td><td>藥粉<span class="miss">（缺份量）</span></td><td>喉片<span class="miss">（缺用法）</span></td><td>藥膏<span class="miss">（缺病人姓名、注意事項）</span></td></tr>
+      <tr><td>5</td><td>咀嚼片<span class="miss">（缺藥名、次數）</span></td><td>藥水<span class="miss">（缺份量）</span></td><td>漱口藥水<span class="miss">（缺注意事項）</span></td></tr>
+      <tr><td>6</td><td>藥丸<span class="miss">（缺藥名）</span></td><td>膠囊<span class="miss">（缺病人姓名、份量）</span></td><td>滴耳藥水<span class="miss">（缺次數）</span></td></tr>
+      <tr><td>7</td><td>喉片<span class="miss">（缺注意事項）</span></td><td>藥粉<span class="miss">（缺用法、次數）</span></td><td>噴鼻劑<span class="miss">（缺病人姓名）</span></td></tr>
+    </table>
+    <p class="tip">按一下顯示各標籤缺了的資料</p>
+    <p class="note">教師提示：分組後才派發 iPad。學生活動期間不要顯示答案，匯報後才按一下核對。</p>
+  </section>
+
+  <!-- 10 解釋 -->
+  <section class="slide">
+    <h2>A：整理和分析 (Analyse)</h2>
+    <div class="asks">
+      <div class="ask"><b>①</b>你們那組的藥物標籤缺了甚麼資料？</div>
+      <div class="ask"><b>②</b>沒有這些資料，會出現甚麼問題？</div>
+    </div>
+    <p class="note">教師提示：請 1 至 2 組匯報。可提供句式：「我們的＿＿標籤缺了＿＿，所以＿＿。」校本框架：辨。</p>
+  </section>
+
+  <!-- 11 闡述：結論 -->
+  <section class="slide">
+    <span class="tag">R：表達和反思 (Review)</span>
+    <h2>從活動中，你有甚麼結論？</h2>
+    <div class="answer"><div class="content">
+      <strong>藥物不能沒標籤。</strong>
+    </div></div>
+    <p class="note">教師提示：先讓學生自由發表。如果學生只答到這一句，可用之後三題逐步追問。校本框架：辨。</p>
+  </section>
+
+  <!-- 12 闡述：為甚麼 -->
+  <section class="slide">
+    <span class="tag">R：表達和反思</span>
+    <h2>為甚麼所有藥物都要有標籤？</h2>
+    <div class="answer"><div class="content">
+      因為不同的藥，用法、份量和次數都不同。<br>
+      如果沒有標籤，我們便不知道這是甚麼藥、給誰用和怎樣用，很容易用錯藥。
+    </div></div>
+    <p class="note">教師提示：可追問「兩種藥看起來差不多，沒有標籤的話怎樣分辨？」</p>
+  </section>
+
+  <!-- 13 闡述：缺少一項 -->
+  <section class="slide">
+    <span class="tag">R：表達和反思</span>
+    <h2>標籤上的資料可不可以缺少其中一項？</h2>
+    <div class="answer"><div class="content">
+      <strong>不可以</strong>，因為每一項資料都有用。
+      <div class="cards">
+        <div class="card"><b>缺了病人姓名</b>可能用了別人的藥</div>
+        <div class="card"><b>缺了份量</b>可能用得太多或太少</div>
+        <div class="card"><b>缺了次數和時間</b>不知道一天用多少次</div>
+      </div>
+    </div></div>
+    <p class="note">教師提示：可請學生回想活動二中，自己那組的標籤缺了資料時遇到甚麼困難。</p>
+  </section>
+
+  <!-- 14 闡述：外用藥（藥膏） -->
+  <section class="slide">
+    <span class="tag">R：表達和反思</span>
+    <h2>藥膏是外用的藥，不是吃的，可不可以沒有標籤？</h2>
+    <div class="answer"><div class="content">
+      <strong>不可以。</strong>
+      <ul>
+        <li>藥膏只可以塗在皮膚上。沒有標籤，別人可能不知道，把它吃進肚子便會有危險。</li>
+        <li>藥膏也有份量、次數和注意事項，例如不可碰到眼睛。</li>
+        <li>其他外用的藥也一樣，例如藥貼不可貼在傷口上。</li>
+      </ul>
+    </div></div>
+    <p class="note">教師提示：先請拿到藥膏的組別（例如第 1、4 組）分享，再帶出其他外用的藥也一樣。</p>
+  </section>
+
+  <!-- 15 闡述：生活例子一 -->
+  <section class="slide">
+    <span class="tag engage">生活例子（一）</span>
+    <h2>如果在家裏找到一瓶沒有標籤的藥，你會怎樣做？</h2>
+    <div class="answer"><div class="content">
+      <strong>不可以用，要先告訴大人。</strong><br>
+      因為沒有標籤，我們不知道這是甚麼藥、給誰用和怎樣用，用了可能有危險。
+    </div></div>
+    <p class="note">教師提示：強調兩個行動：「不用」和「告訴大人」。校本框架：便。</p>
+  </section>
+
+  <!-- 16 闡述：生活例子二 -->
+  <section class="slide">
+    <span class="tag engage">生活例子（二）</span>
+    <h2>家人的藥和你的藥看起來一樣，你可不可以吃？</h2>
+    <div class="answer"><div class="content">
+      <strong>不可以。</strong><br>
+      要先看清楚標籤上的病人姓名，因為每個人的藥和份量都不同，不可以用別人的藥。
+    </div></div>
+    <p class="note">教師提示：課時不足可略去此題。可追問「怎樣知道這是不是自己的藥？」（看標籤上的病人姓名）</p>
+  </section>
+
+  <!-- 17 總結 -->
+  <section class="slide">
+    <span class="tag sum">總結</span>
+    <h2>藥物標籤需要有甚麼資料？</h2>
+    <div class="answer"><div class="content">
+      <div class="chips">
+        <div class="chip">病人姓名</div>
+        <div class="chip">藥物名稱</div>
+        <div class="chip">用法</div>
+        <div class="chip">份量</div>
+        <div class="chip">次數和時間</div>
+        <div class="chip">注意事項</div>
+      </div>
+      <p class="final">藥物不能沒標籤，用藥前要先看清楚標籤。</p>
+    </div></div>
+    <p class="note">教師提示：先請學生逐項說出，再顯示答案核對。</p>
+  </section>
+
+  <!-- 控制列 -->
+  <div class="bar">
+    <button id="prevBtn">◀ 上一頁</button>
+    <span class="count" id="count"></span>
+    <button id="nextBtn">下一頁 ▶</button>
+    <span class="space"></span>
+    <button id="ansBtn">顯示答案</button>
+    <button id="allBtn">全部答案</button>
+    <button id="noteBtn">教師提示</button>
+    <button id="fxBtn" class="on">3D 效果</button>
+    <button id="fsBtn">全螢幕</button>
+  </div>
+</div>
+
+<script>
+(function(){
+  /* ========== 開啟檔案時的預設（可自行修改） ========== */
+  var SHOW_ANSWERS_AT_START = true;   /* true：一開啟就顯示全部答案 */
+  var SHOW_NOTES_AT_START = false;    /* true：一開啟就顯示教師提示 */
+
+  /* ========== 投影片控制 ========== */
+  var stage = document.getElementById('stage');
+  var slides = Array.prototype.slice.call(document.querySelectorAll('.slide'));
+  var count = document.getElementById('count');
+  var prevBtn = document.getElementById('prevBtn');
+  var nextBtn = document.getElementById('nextBtn');
+  var ansBtn = document.getElementById('ansBtn');
+  var allBtn = document.getElementById('allBtn');
+  var noteBtn = document.getElementById('noteBtn');
+  var fxBtn = document.getElementById('fxBtn');
+  var fsBtn = document.getElementById('fsBtn');
+  var heroIndex = slides.indexOf(document.getElementById('heroSlide'));
+  var i = 0;
+
+  var fx = true;            /* 是否開啟 3D 效果 */
+  var threeReady = false;   /* three.js 是否成功載入 */
+  var resize3d = null;
+
+  function hasAnswer(s){ return !!s.querySelector('.answer, .miss'); }
+  function isHidden(){ return hasAnswer(slides[i]) && !slides[i].classList.contains('revealed'); }
+  function anyHidden(){
+    return slides.some(function(s){ return hasAnswer(s) && !s.classList.contains('revealed'); });
+  }
+
+  function update(){
+    slides.forEach(function(s,k){
+      s.classList.toggle('active', k === i);
+      s.classList.toggle('past', k < i);
+    });
+    stage.classList.toggle('on-cover', i === 0);
+    count.textContent = (i + 1) + ' / ' + slides.length;
+    prevBtn.disabled = (i === 0);
+    nextBtn.disabled = (i === slides.length - 1 && !isHidden());
+    ansBtn.disabled = !hasAnswer(slides[i]);
+    ansBtn.textContent = (hasAnswer(slides[i]) && !isHidden()) ? '隱藏答案' : '顯示答案';
+    allBtn.classList.toggle('on', !anyHidden());
+  }
+  function go(n){ i = Math.max(0, Math.min(slides.length - 1, n)); update(); }
+  function next(){ if (isHidden()) { slides[i].classList.add('revealed'); update(); } else { go(i + 1); } }
+  function prev(){ go(i - 1); }
+  function toggleAnswer(){ if (hasAnswer(slides[i])) { slides[i].classList.toggle('revealed'); update(); } }
+  function toggleAll(){
+    var show = anyHidden();
+    slides.filter(hasAnswer).forEach(function(s){ s.classList.toggle('revealed', show); });
+    update();
+  }
+  function toggleNotes(){
+    document.body.classList.toggle('notes-on');
+    noteBtn.classList.toggle('on', document.body.classList.contains('notes-on'));
+  }
+  function applyFx(){
+    document.body.classList.toggle('flat', !fx);
+    document.body.classList.toggle('three-on', fx && threeReady);
+    fxBtn.classList.toggle('on', fx);
+    if (fx && threeReady && resize3d) { resize3d(); }
+  }
+  function toggleFx(){ fx = !fx; applyFx(); }
+  function toggleFs(){
+    if (document.fullscreenElement) { document.exitFullscreen(); }
+    else if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen(); }
+  }
+
+  slides.forEach(function(s){
+    s.addEventListener('click', function(e){
+      if (e.target.closest && e.target.closest('a')) { return; }  /* 按連結時不換頁 */
+      next();
+    });
+  });
+  [[prevBtn,prev],[nextBtn,next],[ansBtn,toggleAnswer],[allBtn,toggleAll],
+   [noteBtn,toggleNotes],[fxBtn,toggleFx],[fsBtn,toggleFs]]
+    .forEach(function(p){ p[0].addEventListener('click', function(){ p[1](); p[0].blur(); }); });
+
+  document.addEventListener('keydown', function(e){
+    var k = e.key;
+    if (k === 'ArrowRight' || k === 'PageDown' || k === ' ' || k === 'Enter') { e.preventDefault(); next(); }
+    else if (k === 'ArrowLeft' || k === 'PageUp') { e.preventDefault(); prev(); }
+    else if (k === 'Home') { go(0); }
+    else if (k === 'End') { go(slides.length - 1); }
+    else if (k === 'a' || k === 'A') { toggleAnswer(); }
+    else if (k === 'n' || k === 'N') { toggleNotes(); }
+    else if (k === 'd' || k === 'D') { toggleFx(); }
+    else if (k === 'f' || k === 'F') { toggleFs(); }
+  });
+
+  if (SHOW_ANSWERS_AT_START) {
+    slides.filter(hasAnswer).forEach(function(s){ s.classList.add('revealed'); });
+  }
+  if (SHOW_NOTES_AT_START) { toggleNotes(); }
+  update();
+
+  /* ========== three.js 立體效果 ========== */
+  function build3d(){
+    var T = window.THREE;
+
+    function mat(color, shine){
+      return new T.MeshPhongMaterial({ color: color, shininess: shine || 80, specular: 0x555555 });
+    }
+    function addLights(scene){
+      scene.add(new T.HemisphereLight(0xffffff, 0x8899aa, 0.85));
+      var d = new T.DirectionalLight(0xffffff, 0.75);
+      d.position.set(4, 8, 10);
+      scene.add(d);
+    }
+    /* 膠囊：兩截圓柱加兩個圓球 */
+    function capsule(r, len, cA, cB){
+      var g = new T.Group(), half = len / 2;
+      var cyl = new T.CylinderGeometry(r, r, half, 32);
+      var sph = new T.SphereGeometry(r, 32, 16);
+      var mA = mat(cA), mB = mat(cB);
+      var a1 = new T.Mesh(cyl, mA); a1.position.y = half / 2;
+      var a2 = new T.Mesh(sph, mA); a2.position.y = half;
+      var b1 = new T.Mesh(cyl, mB); b1.position.y = -half / 2;
+      var b2 = new T.Mesh(sph, mB); b2.position.y = -half;
+      g.add(a1, a2, b1, b2);
+      return g;
+    }
+    function tablet(r, c){
+      return new T.Mesh(new T.CylinderGeometry(r, r, r * 0.4, 32), mat(c));
+    }
+    function cross(s, c){
+      var g = new T.Group(), m = mat(c);
+      g.add(new T.Mesh(new T.BoxGeometry(s, s / 3, s / 3), m),
+            new T.Mesh(new T.BoxGeometry(s / 3, s, s / 3), m));
+      return g;
+    }
+    /* 空白標籤貼圖：白色方格、虛線框和「？」 */
+    function blankLabel(bg, centres, boxW, boxH, fontPx, k){
+      var c = document.createElement('canvas'); c.width = 1024; c.height = 512;
+      var x = c.getContext('2d');
+      x.fillStyle = bg; x.fillRect(0, 0, 1024, 512);
+      centres.forEach(function(u){
+        [-1, 0, 1].forEach(function(o){
+          var cx = (u + o) * 1024;
+          x.fillStyle = '#ffffff';
+          x.fillRect(cx - boxW / 2, 256 - boxH / 2, boxW, boxH);
+          x.strokeStyle = '#94a3b8'; x.lineWidth = 8; x.setLineDash([28, 20]);
+          x.strokeRect(cx - boxW / 2 + 12, 256 - boxH / 2 + 12, boxW - 24, boxH - 24);
+          x.save(); x.translate(cx, 256); x.scale(k, 1);
+          x.fillStyle = '#94a3b8'; x.font = 'bold ' + fontPx + 'px sans-serif';
+          x.textAlign = 'center'; x.textBaseline = 'middle';
+          x.fillText('？', 0, 0);
+          x.restore();
+        });
+      });
+      return new T.CanvasTexture(c);
+    }
+
+    /* ---------- 背景：飄浮的藥丸 ---------- */
+    var bgR = new T.WebGLRenderer({ canvas: document.getElementById('bg3d'), alpha: true, antialias: true });
+    bgR.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var bgScene = new T.Scene();
+    var bgCam = new T.PerspectiveCamera(40, 16 / 9, 0.1, 100);
+    bgCam.position.set(0, 0, 16);
+    addLights(bgScene);
+
+    var seed = 7;
+    function rnd(){ seed = (seed * 16807) % 2147483647; return (seed - 1) / 2147483646; }
+    var pairs = [[0xef4444, 0xffffff], [0x0ea5e9, 0xffffff], [0xf59e0b, 0xfef3c7], [0xa855f7, 0xffffff]];
+    var tabs = [0xffffff, 0xfde68a, 0xfbcfe8];
+    var floaters = [];
+    for (var n = 0; n < 18; n++){
+      var obj;
+      if (n % 3 === 0) { var p = pairs[(n / 3) % pairs.length]; obj = capsule(0.38, 0.9, p[0], p[1]); }
+      else if (n % 3 === 1) { obj = tablet(0.55, tabs[((n - 1) / 3) % tabs.length]); }
+      else { obj = cross(1.0, n % 2 ? 0x34d399 : 0xffffff); }
+      var x, y, tries = 0;
+      do { x = (rnd() * 2 - 1) * 10; y = (rnd() * 2 - 1) * 5.2; tries++; }
+      while (Math.abs(x) < 5.5 && Math.abs(y) < 3.3 && tries < 50);   /* 避開中間的文字 */
+      var sc = 0.8 + rnd() * 0.6;
+      obj.position.set(x, y, -3 + rnd() * 5);
+      obj.rotation.set(rnd() * 6, rnd() * 6, rnd() * 6);
+      obj.scale.set(sc, sc, sc);
+      bgScene.add(obj);
+      floaters.push({ obj: obj, y: y,
+        rx: (rnd() - 0.5) * 0.8, ry: (rnd() - 0.5) * 0.8, rz: (rnd() - 0.5) * 0.5,
+        sp: 0.4 + rnd() * 0.5, ph: rnd() * 6, amp: 0.3 + rnd() * 0.3 });
+    }
+
+    /* ---------- 第 4 頁：三件沒有標籤的立體藥物 ---------- */
+    var heroCanvas = document.getElementById('hero3d');
+    var heroR = new T.WebGLRenderer({ canvas: heroCanvas, alpha: true, antialias: true });
+    heroR.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    var heroScene = new T.Scene();
+    var FOV = 20, DIST = 22;
+    var heroCam = new T.PerspectiveCamera(FOV, 3, 0.1, 100);
+    heroCam.position.set(0, 0, DIST);
+    addLights(heroScene);
+
+    function buildPill(){
+      var g = capsule(0.75, 2.0, 0xef4444, 0xffffff);
+      g.rotation.z = 0.55;
+      return g;
+    }
+    function buildBottle(){
+      var g = new T.Group(), glass = mat(0xb45309, 110);
+      var body = new T.Mesh(new T.CylinderGeometry(1, 1, 2.2, 48), glass); body.position.y = -0.4;
+      var sh = new T.Mesh(new T.CylinderGeometry(0.45, 1, 0.5, 48), glass); sh.position.y = 0.95;
+      var neck = new T.Mesh(new T.CylinderGeometry(0.45, 0.45, 0.3, 32), glass); neck.position.y = 1.35;
+      var cap = new T.Mesh(new T.CylinderGeometry(0.56, 0.56, 0.5, 32), mat(0xf8fafc, 60)); cap.position.y = 1.7;
+      var label = new T.Mesh(
+        new T.CylinderGeometry(1.015, 1.015, 1.3, 48, 1, true, -0.55 * Math.PI, 1.1 * Math.PI),
+        new T.MeshPhongMaterial({ map: blankLabel('#ffffff', [0.5], 980, 470, 300, 0.75), shininess: 20 }));
+      label.position.y = -0.45;
+      g.add(body, sh, neck, cap, label);
+      g.scale.set(1.45, 1.45, 1.45);
+      g.position.y = -0.33;
+      return g;
+    }
+    function buildTube(){
+      var g = new T.Group();
+      var geo = new T.CylinderGeometry(0.7, 0.7, 3, 48, 12);
+      var pos = geo.attributes.position, nor = geo.attributes.normal;
+      for (var k = 0; k < pos.count; k++){          /* 把尾部壓扁成藥膏管形狀 */
+        var s = Math.min(1, (pos.getY(k) + 1.5) / 3 / 0.75);
+        var e = s * s * (3 - 2 * s);
+        var sx = 1.3 - 0.3 * e, sz = 0.06 + 0.94 * e;
+        pos.setX(k, pos.getX(k) * sx);
+        pos.setZ(k, pos.getZ(k) * sz);
+        var nx = nor.getX(k) / sx, ny = nor.getY(k), nz = nor.getZ(k) / sz;
+        var l = Math.sqrt(nx * nx + ny * ny + nz * nz) || 1;
+        nor.setXYZ(k, nx / l, ny / l, nz / l);
+      }
+      pos.needsUpdate = true; nor.needsUpdate = true;
+      var body = new T.Mesh(geo,
+        new T.MeshPhongMaterial({ map: blankLabel('#e2e8f0', [0, 0.5], 340, 300, 210, 1.35), shininess: 60 }));
+      var sh = new T.Mesh(new T.CylinderGeometry(0.25, 0.7, 0.35, 48), mat(0xe2e8f0, 60)); sh.position.y = 1.675;
+      var cap = new T.Mesh(new T.CylinderGeometry(0.3, 0.26, 0.55, 32), mat(0x475569, 60)); cap.position.y = 2.1;
+      var crimp = new T.Mesh(new T.BoxGeometry(1.82, 0.22, 0.1), mat(0xcbd5e1, 60)); crimp.position.y = -1.55;
+      g.add(body, sh, cap, crimp);
+      g.scale.set(1.15, 1.15, 1.15);
+      g.position.y = -0.41;
+      return g;
+    }
+
+    var holders = [], spinners = [];
+    [buildPill(), buildBottle(), buildTube()].forEach(function(model){
+      var holder = new T.Group(), spinner = new T.Group();
+      holder.rotation.x = 0.18;
+      spinner.add(model); holder.add(spinner); heroScene.add(holder);
+      holders.push(holder); spinners.push(spinner);
+    });
+
+    /* 拖動旋轉；拖動後不換頁 */
+    var drag = { on: false, x: 0, moved: 0 }, spin = 0;
+    heroCanvas.addEventListener('pointerdown', function(e){
+      drag.on = true; drag.x = e.clientX; drag.moved = 0;
+      if (heroCanvas.setPointerCapture) { heroCanvas.setPointerCapture(e.pointerId); }
+    });
+    heroCanvas.addEventListener('pointermove', function(e){
+      if (!drag.on) { return; }
+      var dx = e.clientX - drag.x; drag.x = e.clientX;
+      drag.moved += Math.abs(dx); spin += dx * 0.012;
+    });
+    function endDrag(){ drag.on = false; }
+    heroCanvas.addEventListener('pointerup', endDrag);
+    heroCanvas.addEventListener('pointercancel', endDrag);
+    heroCanvas.addEventListener('click', function(e){ if (drag.moved > 6) { e.stopPropagation(); } });
+
+    /* 滑鼠移動時背景輕微移動 */
+    var mx = 0, my = 0;
+    stage.addEventListener('pointermove', function(e){
+      var r = stage.getBoundingClientRect();
+      mx = ((e.clientX - r.left) / r.width) * 2 - 1;
+      my = ((e.clientY - r.top) / r.height) * 2 - 1;
+    });
+
+    resize3d = function(){
+      var w = stage.clientWidth, h = stage.clientHeight;
+      if (w && h) {
+        bgR.setSize(w, h, false);
+        bgCam.aspect = w / h; bgCam.updateProjectionMatrix();
+      }
+      var hw = heroCanvas.clientWidth, hh = heroCanvas.clientHeight;
+      if (hw && hh) {
+        heroR.setSize(hw, hh, false);
+        heroCam.aspect = hw / hh; heroCam.updateProjectionMatrix();
+        var halfW = Math.tan(FOV * Math.PI / 360) * DIST * hw / hh;
+        holders[0].position.x = -halfW * 2 / 3;   /* 對齊下方三個名稱 */
+        holders[2].position.x = halfW * 2 / 3;
+      }
+    };
+    window.addEventListener('resize', resize3d);
+    document.addEventListener('fullscreenchange', resize3d);
+
+    var clock = new T.Clock(), time = 0;
+    function frame(){
+      requestAnimationFrame(frame);
+      if (!document.body.classList.contains('three-on')) { return; }
+      var dt = Math.min(clock.getDelta(), 0.05);
+      time += dt;
+      floaters.forEach(function(f){
+        f.obj.rotation.x += f.rx * dt;
+        f.obj.rotation.y += f.ry * dt;
+        f.obj.rotation.z += f.rz * dt;
+        f.obj.position.y = f.y + Math.sin(time * f.sp + f.ph) * f.amp;
+      });
+      bgCam.position.x += (mx * 1.2 - bgCam.position.x) * 0.04;
+      bgCam.position.y += (-my * 0.8 - bgCam.position.y) * 0.04;
+      bgCam.lookAt(0, 0, 0);
+      bgR.render(bgScene, bgCam);
+      if (i === heroIndex) {
+        spinners.forEach(function(s, k){ s.rotation.y = time * 0.5 + spin + k * 2.1; });
+        heroR.render(heroScene, heroCam);
+      }
+    }
+    frame();
+  }
+
+  function start3d(){
+    if (!window.THREE || threeReady) { return; }
+    try { build3d(); threeReady = true; applyFx(); }
+    catch (err) { if (window.console) { console.warn('3D 效果未能啟動，改用平面版。', err); } }
+  }
+  function loadScript(src, ok, fail){
+    var s = document.createElement('script');
+    s.src = src; s.onload = ok; s.onerror = fail;
+    document.head.appendChild(s);
+  }
+  /* 先找同一資料夾的 three.min.js（離線可用），找不到才上網載入 */
+  loadScript('three.min.js', start3d, function(){
+    loadScript('https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js', start3d, function(){});
+  });
+})();
+</script>
+</body>
+</html>
