@@ -1,0 +1,1242 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width,initial-scale=1" />
+<title>四季生態模擬（含人類生活）· Three.js</title>
+<style>
+  html,body{margin:0;height:100%;overflow:hidden;font-family:"PingFang TC","Microsoft JhengHei",sans-serif;background:#000}
+  .panel{position:absolute;background:rgba(15,20,30,.62);color:#fff;border-radius:12px;padding:12px 14px;backdrop-filter:blur(6px);font-size:13px;user-select:none}
+  #ctrl{top:12px;left:12px;width:250px}
+  #info{top:12px;right:12px;width:320px;line-height:1.55;max-height:calc(100vh - 48px);overflow:auto}
+  .t{font-size:16px;font-weight:bold;margin-bottom:4px}
+  .lb{margin:10px 0 4px;opacity:.75;font-size:12px}
+  .btns{display:flex;flex-wrap:wrap;gap:5px}
+  button{flex:1 0 auto;background:rgba(255,255,255,.12);color:#fff;border:1px solid rgba(255,255,255,.18);border-radius:8px;padding:5px 8px;cursor:pointer;font-size:13px}
+  button:hover{background:rgba(255,255,255,.25)}
+  button.on{background:#4f9dff;border-color:#4f9dff}
+  input[type=range]{width:100%}
+  .chk{display:block;margin-top:6px;font-size:12px;opacity:.9;cursor:pointer}
+  #info .big{font-size:17px;font-weight:bold}
+  #info .sub{opacity:.85;font-size:12.5px}
+  #info .desc{margin:6px 0;padding:6px 8px;background:rgba(255,255,255,.08);border-radius:8px;font-size:12px}
+  #info .sec{margin:8px 0 2px;font-weight:bold;font-size:13px;color:#9fd0ff}
+  #info table{width:100%;border-collapse:collapse;font-size:12.5px}
+  #info td{padding:3px 2px;vertical-align:top;border-bottom:1px solid rgba(255,255,255,.08)}
+  #info td:first-child{width:22px}
+  #info td:nth-child(2){width:46px;opacity:.8;white-space:nowrap}
+  #hint{position:absolute;bottom:8px;left:50%;transform:translateX(-50%);color:#fff;opacity:.55;font-size:12px}
+  @media (max-width:760px){#info{top:auto;bottom:28px;left:12px;right:12px;width:auto;max-height:34vh}#ctrl{width:auto;right:12px}}
+</style>
+</head>
+<body>
+<div id="ctrl" class="panel">
+  <div class="t">🌍 四季生態模擬</div>
+  <div class="lb">季節</div>
+  <div class="btns" id="seasons">
+    <button data-s="spring">🌸 春</button><button data-s="summer">☀️ 夏</button>
+    <button data-s="autumn">🍁 秋</button><button data-s="winter">❄️ 冬</button>
+  </div>
+  <label class="chk"><input type="checkbox" id="autoSeason"> 自動輪替季節（每 60 秒）</label>
+  <div class="lb">天氣</div>
+  <div class="btns" id="weathers">
+    <button data-w="auto">🔄 自動</button><button data-w="sunny">☀️ 晴</button><button data-w="cloudy">☁️ 多雲</button>
+    <button data-w="rain">🌧️ 雨</button><button data-w="storm">⛈️ 雷雨</button><button data-w="snow">🌨️ 雪</button><button data-w="fog">🌫️ 霧</button>
+  </div>
+  <div class="lb">時間 <span id="clock"></span></div>
+  <input type="range" id="time" min="0" max="23.99" step="0.05" />
+  <label class="chk"><input type="checkbox" id="autoTime" checked> 時間流動（1 小時 ≈ 4 秒）</label>
+</div>
+<div id="info" class="panel"></div>
+<div id="hint">滑鼠拖曳旋轉 · 滾輪縮放 · 右鍵平移</div>
+
+<script type="importmap">
+{ "imports": {
+  "three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js",
+  "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.160.0/examples/jsm/"
+}}
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+
+/* ================= 工具 ================= */
+const rand=(a,b)=>a+Math.random()*(b-a);
+const pick=a=>a[Math.floor(Math.random()*a.length)];
+const clamp=(x,a,b)=>Math.max(a,Math.min(b,x));
+const lerp=(a,b,t)=>a+(b-a)*t;
+const smooth=(a,b,x)=>{const t=clamp((x-a)/(b-a),0,1);return t*t*(3-2*t);};
+const damp=(k,dt)=>1-Math.exp(-k*dt);
+const lerpAngle=(a,b,t)=>{const d=((b-a+Math.PI)%(Math.PI*2)+Math.PI*2)%(Math.PI*2)-Math.PI;return a+d*t;};
+const C=h=>new THREE.Color(h);
+const M=(c,o={})=>new THREE.MeshStandardMaterial({color:c,flatShading:true,roughness:.9,...o});
+const _v1=new THREE.Vector3(),_v2=new THREE.Vector3(),_v3=new THREE.Vector3();
+
+/* ================= 狀態 ================= */
+let season='spring', weatherKey='sunny', autoWeather=true, autoTime=true, autoSeason=false;
+let hour=8, temp=16, snowCover=0, freeze=0, wet=0, flash=0, T=0;
+let weatherTimer=30, seasonTimer=0, boltTimer=3, daylight=1;
+let firewood=12, grain=0;
+const W={cloud:.15,dim:1,rain:0,snow:0,fog:0,wind:.2};
+
+const SEASONS={
+  spring:{name:'春',icon:'🌸',ground:C(0x6fae3f),sky:C(0x8ccfff),leaf:[C(0x8fd65a),C(0xa6e07a),C(0xf4b6c8)],leafScale:.85,flowers:1,temp:16,rise:6,set:18.2,elev:58,
+    desc:'冰雪消融、萬物復甦：候鳥北返築巢，熊結束冬眠，母鹿產仔，蝴蝶採蜜。人們犁田播種、晾曬衣物，孩子在田邊放風箏。'},
+  summer:{name:'夏',icon:'☀️',ground:C(0x4c8c2a),sky:C(0x5fb8ff),leaf:[C(0x2f7d1f),C(0x3e8f2b),C(0x2b6b1c)],leafScale:1.05,flowers:.6,temp:29,rise:5,set:19.5,elev:75,
+    desc:'日照最長、氣溫最高：動物大量覓食育幼，熊在池邊捕魚，夜晚螢火蟲發光。農夫除草澆水、正午避暑、傍晚釣魚，孩子在池塘游泳、捉螢火蟲。'},
+  autumn:{name:'秋',icon:'🍁',ground:C(0xa38a3e),sky:C(0x9fc0e0),leaf:[C(0xd9661a),C(0xe8a317),C(0xb8321e)],leafScale:.8,flowers:.12,temp:15,rise:6.4,set:17.6,elev:45,
+    desc:'樹葉轉紅、晝短夜長：候鳥南遷，松鼠囤積堅果，熊增肥準備冬眠。全家收割稻穀、晾柿餅、劈柴備冬，孩子在落葉堆裡玩耍。'},
+  winter:{name:'冬',icon:'❄️',ground:C(0x7a7358),sky:C(0xb9c9d9),leaf:[C(0x6b5a3a),C(0x6b5a3a),C(0x6b5a3a)],leafScale:0,flowers:0,temp:-3,rise:7.3,set:16.8,elev:30,
+    desc:'大雪覆蓋、池塘結冰：熊冬眠，兔子換白毛，鹿脫角。人們穿厚外套、燒柴取暖（煙囪冒煙），孩子堆雪人、在冰上溜冰。'},
+};
+const ORDER=['spring','summer','autumn','winter'];
+const WEATHERS={
+  sunny :{name:'晴',  icon:'☀️',cloud:.15,dim:1,  rain:0,  snow:0,fog:0,  wind:.2, tempOff:1},
+  cloudy:{name:'多雲',icon:'☁️',cloud:.7, dim:.7, rain:0,  snow:0,fog:.1, wind:.4, tempOff:-1},
+  rain  :{name:'雨',  icon:'🌧️',cloud:.92,dim:.5, rain:.55,snow:0,fog:.3, wind:.5, tempOff:-3},
+  storm :{name:'雷雨',icon:'⛈️',cloud:1,  dim:.28,rain:1,  snow:0,fog:.35,wind:1,  tempOff:-4},
+  snow  :{name:'雪',  icon:'🌨️',cloud:.9, dim:.6, rain:0,  snow:1,fog:.4, wind:.3, tempOff:-5},
+  fog   :{name:'霧',  icon:'🌫️',cloud:.5, dim:.6, rain:0,  snow:0,fog:1,  wind:.05,tempOff:-1},
+};
+const AUTO_PROB={
+  spring:{sunny:4,cloudy:3,rain:3,storm:1,fog:2},
+  summer:{sunny:5,cloudy:2,rain:2,storm:3},
+  autumn:{sunny:4,cloudy:3,rain:2,fog:2},
+  winter:{sunny:3,cloudy:2,snow:5,fog:1},
+};
+
+/* ================= 場景 ================= */
+const renderer=new THREE.WebGLRenderer({antialias:true});
+renderer.setPixelRatio(Math.min(devicePixelRatio,2));
+renderer.setSize(innerWidth,innerHeight);
+renderer.shadowMap.enabled=true;
+renderer.shadowMap.type=THREE.PCFSoftShadowMap;
+document.body.appendChild(renderer.domElement);
+
+const scene=new THREE.Scene();
+scene.background=new THREE.Color(0x8ccfff);
+scene.fog=new THREE.Fog(0x8ccfff,70,260);
+const camera=new THREE.PerspectiveCamera(55,innerWidth/innerHeight,.1,1200);
+camera.position.set(52,36,64);
+const controls=new OrbitControls(camera,renderer.domElement);
+controls.target.set(6,2,6); controls.enableDamping=true;
+controls.maxPolarAngle=Math.PI*.48; controls.minDistance=8; controls.maxDistance=150;
+
+const hemi=new THREE.HemisphereLight(0xffffff,0x445522,.8); scene.add(hemi);
+const sun=new THREE.DirectionalLight(0xffffff,2.5);
+sun.castShadow=true; sun.shadow.mapSize.set(2048,2048);
+Object.assign(sun.shadow.camera,{left:-70,right:70,top:70,bottom:-70,near:1,far:400});
+sun.shadow.camera.updateProjectionMatrix();
+sun.shadow.bias=-.0008; sun.shadow.normalBias=.02;
+scene.add(sun,sun.target);
+const flashLight=new THREE.AmbientLight(0xdde6ff,0); scene.add(flashLight);
+
+function dotTexture(){const c=document.createElement('canvas');c.width=c.height=64;const g=c.getContext('2d');
+  const gr=g.createRadialGradient(32,32,0,32,32,32);gr.addColorStop(0,'rgba(255,255,255,1)');gr.addColorStop(.4,'rgba(255,255,255,.8)');gr.addColorStop(1,'rgba(255,255,255,0)');
+  g.fillStyle=gr;g.fillRect(0,0,64,64);return new THREE.CanvasTexture(c);}
+function textTex(txt){const c=document.createElement('canvas');c.width=256;c.height=128;const g=c.getContext('2d');
+  g.font='bold 64px sans-serif';g.textAlign='center';g.textBaseline='middle';g.lineWidth=6;g.strokeStyle='rgba(40,60,120,.8)';
+  g.strokeText(txt,128,64);g.fillStyle='#fff';g.fillText(txt,128,64);return new THREE.CanvasTexture(c);}
+const dotTex=dotTexture();
+
+/* ================= 地形 ================= */
+const POND={x:16,z:-6,r:8}, CAVE={x:-32,z:-30}, WATER_Y=-.4;
+const VIL={x:30,z:30,r:14};   // 人類村落
+function baseH(x,z){
+  let h=Math.sin(x*.07)*Math.cos(z*.06)*1.2+Math.sin(x*.025+z*.04)*1.4+.6;
+  const e=Math.max(Math.abs(x),Math.abs(z)); h+=smooth(48,64,e)*7; return h;
+}
+const VIL_H=baseH(VIL.x,VIL.z);
+function terrainH(x,z){
+  let h=baseH(x,z);
+  const dv=Math.hypot(x-VIL.x,z-VIL.z); h=lerp(VIL_H,h,smooth(VIL.r-1,VIL.r+5,dv));
+  const dp=Math.hypot(x-POND.x,z-POND.z); h=lerp(-1.4,h,smooth(POND.r-1,POND.r+5,dp));
+  return h;
+}
+function isLand(x,z,m=0){return Math.abs(x)<46&&Math.abs(z)<46&&Math.hypot(x-POND.x,z-POND.z)>POND.r+3+m&&Math.hypot(x-CAVE.x,z-CAVE.z)>10.5+m&&Math.hypot(x-VIL.x,z-VIL.z)>VIL.r+1+m;}
+function segHit(ax,az,bx,bz,cx,cz,r){const dx=bx-ax,dz=bz-az,l2=dx*dx+dz*dz||1e-6;const t=clamp(((cx-ax)*dx+(cz-az)*dz)/l2,0,1);const px=ax+dx*t-cx,pz=az+dz*t-cz;return px*px+pz*pz<r*r;}
+function blocked(ax,az,bx,bz){return segHit(ax,az,bx,bz,POND.x,POND.z,POND.r+2.5)||segHit(ax,az,bx,bz,CAVE.x,CAVE.z,9.5)||segHit(ax,az,bx,bz,VIL.x,VIL.z,VIL.r);}
+function randLand(m=0){for(let i=0;i<100;i++){const x=rand(-45,45),z=rand(-45,45);if(isLand(x,z,m))return{x,z};}return{x:0,z:20};}
+function pickTarget(fx,fz,cx,cz,r,m=0){
+  for(let i=0;i<40;i++){const a=Math.random()*Math.PI*2,d=Math.sqrt(Math.random())*r,x=cx+Math.cos(a)*d,z=cz+Math.sin(a)*d;
+    if(isLand(x,z,m)&&!blocked(fx,fz,x,z))return{x,z};}
+  return{x:fx,z:fz};
+}
+
+const groundGeo=new THREE.PlaneGeometry(140,140,100,100); groundGeo.rotateX(-Math.PI/2);
+{const pos=groundGeo.attributes.position,cols=[];
+ for(let i=0;i<pos.count;i++){const x=pos.getX(i),z=pos.getZ(i);pos.setY(i,terrainH(x,z));const v=.85+Math.random()*.25;cols.push(v,v,v);}
+ groundGeo.setAttribute('color',new THREE.Float32BufferAttribute(cols,3)); groundGeo.computeVertexNormals();}
+const groundMat=M(0x6fae3f,{vertexColors:true});
+const ground=new THREE.Mesh(groundGeo,groundMat); ground.receiveShadow=true; scene.add(ground);
+
+// 池塘
+const waterMat=new THREE.MeshStandardMaterial({color:0x3a7bbf,transparent:true,opacity:.82,roughness:.12,metalness:.1});
+const water=new THREE.Mesh(new THREE.CircleGeometry(POND.r+3.5,48),waterMat);
+water.rotation.x=-Math.PI/2; water.position.set(POND.x,WATER_Y,POND.z); water.receiveShadow=true; scene.add(water);
+
+// 熊的洞穴
+const caveDir=new THREE.Vector2(-CAVE.x,-CAVE.z).normalize();
+const CAVE_ENT={x:CAVE.x+caveDir.x*11,z:CAVE.z+caveDir.y*11}, CAVE_IN={x:CAVE.x+caveDir.x*4,z:CAVE.z+caveDir.y*4};
+{const g=new THREE.Group(),gy=terrainH(CAVE.x,CAVE.z);
+ g.position.set(CAVE.x,0,CAVE.z); g.rotation.y=Math.atan2(caveDir.x,caveDir.y);
+ const rock=new THREE.Mesh(new THREE.SphereGeometry(7,14,10),M(0x6e6862)); rock.scale.set(1.3,.8,1.1); rock.position.y=gy-.8;
+ rock.castShadow=rock.receiveShadow=true;
+ const hole=new THREE.Mesh(new THREE.CircleGeometry(2,16,0,Math.PI),new THREE.MeshBasicMaterial({color:0x0a0806,side:THREE.DoubleSide}));
+ hole.scale.y=1.2; hole.position.set(0,gy+.05,7.7); hole.rotation.x=-.5;
+ const arch=new THREE.Mesh(new THREE.TorusGeometry(2.2,.45,6,14,Math.PI),M(0x5a554f)); arch.scale.y=1.2; arch.position.copy(hole.position); arch.rotation.x=-.5;
+ g.add(rock,hole,arch); scene.add(g);}
+const zzz=new THREE.Sprite(new THREE.SpriteMaterial({map:textTex('Z z z'),transparent:true,depthWrite:false}));
+zzz.scale.set(5,2.5,1); const zzzY=terrainH(CAVE.x,CAVE.z)+8; zzz.position.set(CAVE.x,zzzY,CAVE.z); zzz.visible=false; scene.add(zzz);
+
+/* ================= 樹木 ================= */
+const trees=[];
+const trunkMat=M(0x6b4a2b), pineMat=M(0x2f5f36), capMat=M(0xf4f8ff);
+const leafMats=SEASONS.spring.leaf.map(c=>M(c.clone()));
+const branchGeo=new THREE.CylinderGeometry(.07,.13,1.8,5); branchGeo.translate(0,.9,0);
+const leafGeos=[new THREE.IcosahedronGeometry(2,1),new THREE.IcosahedronGeometry(1.5,1),new THREE.IcosahedronGeometry(1.6,1),new THREE.IcosahedronGeometry(1.4,1)];
+function addTree(x,z,type){
+  const g=new THREE.Group(),y=terrainH(x,z),s=rand(.8,1.3); g.position.set(x,y,z); g.scale.setScalar(s); g.rotation.y=rand(0,6);
+  const fol=new THREE.Group(), caps=[]; let topY;
+  if(type==='pine'){
+    const tr=new THREE.Mesh(new THREE.CylinderGeometry(.25,.35,2,6),trunkMat); tr.position.y=1; g.add(tr);
+    for(let k=0;k<3;k++){const R=2.3-k*.55,yy=2.6+k*1.5;
+      const c=new THREE.Mesh(new THREE.ConeGeometry(R,2.8,7),pineMat); c.position.y=yy;
+      const cap=new THREE.Mesh(new THREE.ConeGeometry(R*.55,1.3,7),capMat); cap.position.y=yy+.8; cap.visible=false;
+      fol.add(c,cap); caps.push(cap);}
+    topY=7;
+  }else{
+    const tr=new THREE.Mesh(new THREE.CylinderGeometry(.28,.45,3.4,6),trunkMat); tr.position.y=1.7; g.add(tr);
+    for(let k=0;k<3;k++){const a=k/3*Math.PI*2+rand(0,1),b=new THREE.Mesh(branchGeo,trunkMat);
+      b.position.set(Math.cos(a)*.15,2.6,Math.sin(a)*.15); b.rotation.set(Math.sin(a)*.7,0,-Math.cos(a)*.7); g.add(b);}
+    fol.position.y=4.3; const mat=pick(leafMats);
+    [[0,.3,0],[1.2,-.3,.5],[-1.1,-.1,-.4],[.2,1.2,-.3]].forEach((o,i)=>{const m=new THREE.Mesh(leafGeos[i],mat);m.position.set(...o);fol.add(m);});
+    topY=5.9;
+  }
+  g.add(fol);
+  g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}});
+  scene.add(g);
+  trees.push({g,x,z,type,fol,caps,topY:y+topY*s,trunkTop:3*s,phase:rand(0,6),ls:.85});
+}
+{let tries=0;while(trees.length<32&&tries++<3000){const x=rand(-44,44),z=rand(-44,44);
+  if(!isLand(x,z,2))continue; if(trees.some(t=>Math.hypot(t.x-x,t.z-z)<5))continue;
+  addTree(x,z,Math.random()<.33?'pine':'dec');}}
+const decTrees=trees.filter(t=>t.type==='dec');
+
+/* ================= 花朵 ================= */
+const FN=220, flowers=[], dummy=new THREE.Object3D();
+const flowerHead=new THREE.InstancedMesh(new THREE.IcosahedronGeometry(.2,0),M(0xffffff),FN);
+const flowerStem=new THREE.InstancedMesh(new THREE.CylinderGeometry(.03,.03,.6,4),M(0x3f8f2f),FN);
+{const pal=[0xff6b9a,0xffd23f,0xffffff,0xb983ff,0xff8c42,0xff4d4d].map(C);
+ for(let i=0;i<FN;i++){const q=randLand(1);flowers.push({x:q.x,z:q.z,y:terrainH(q.x,q.z),thr:Math.random(),s:0,ph:rand(0,6)});flowerHead.setColorAt(i,pick(pal));}}
+scene.add(flowerHead,flowerStem);
+function updateFlowers(dt,amount){
+  for(let i=0;i<FN;i++){const f=flowers[i];f.s=lerp(f.s,f.thr<amount?1:0,damp(1.5,dt));const s=Math.max(.001,f.s),sw=Math.sin(T*2+f.ph)*.05*(.3+W.wind*2);
+    dummy.position.set(f.x+sw,f.y+.6*s,f.z);dummy.scale.setScalar(s);dummy.rotation.set(0,0,0);dummy.updateMatrix();flowerHead.setMatrixAt(i,dummy.matrix);
+    dummy.position.set(f.x,f.y+.3*s,f.z);dummy.scale.set(1,s,1);dummy.updateMatrix();flowerStem.setMatrixAt(i,dummy.matrix);}
+  flowerHead.instanceMatrix.needsUpdate=true; flowerStem.instanceMatrix.needsUpdate=true;
+}
+
+/* ================= 兔子洞 ================= */
+const burrows=[];
+for(let i=0;i<3;i++){let q,t=0;do{q=randLand(3);}while(trees.some(tr=>Math.hypot(tr.x-q.x,tr.z-q.z)<3)&&t++<50);
+  burrows.push(q);const y=terrainH(q.x,q.z);
+  const mound=new THREE.Mesh(new THREE.SphereGeometry(1,8,5,0,Math.PI*2,0,Math.PI/2),M(0x6b5136)); mound.scale.set(1.2,.35,1.2); mound.position.set(q.x,y-.05,q.z); mound.receiveShadow=true;
+  const hole=new THREE.Mesh(new THREE.CircleGeometry(.5,12),new THREE.MeshBasicMaterial({color:0x140c06})); hole.rotation.x=-Math.PI/2; hole.position.set(q.x,y+.32,q.z);
+  scene.add(mound,hole);}
+
+/* ================= 人類村落（靜態物件） ================= */
+const H0=VIL_H;
+const DOOR={x:36.5,z:32.6}, CHOP={x:41.2,z:31.5}, LINE_SPOT={x:29.5,z:35.1}, SNOWMAN={x:33.5,z:25.5}, LEAF={x:25,z:32.6}, HAY={x:21.8,z:32.4};
+const CHIM=new THREE.Vector3(38.3,H0+5.7,36.8);
+const woodM=M(0x8b5a2b), metalM=M(0xa0a8b0,{metalness:.5,roughness:.45});
+const ROOF_C=C(0x9c3b2e), roofMat=M(ROOF_C.clone());
+const winMat=new THREE.MeshStandardMaterial({color:0x2c3a4a,emissive:0xffc060,emissiveIntensity:0,roughness:.4,flatShading:true});
+// 房屋
+{const g=new THREE.Group(); g.position.set(36.5,H0,36);
+ const wall=new THREE.Mesh(new THREE.BoxGeometry(6,3.6,4.5),M(0xe9dcc0)); wall.position.y=1.2;
+ const rg=new THREE.ConeGeometry(1,2.3,4); rg.rotateY(Math.PI/4);
+ const roof=new THREE.Mesh(rg,roofMat); roof.scale.set(7/1.414,1,5.6/1.414); roof.position.y=4.15;
+ const chim=new THREE.Mesh(new THREE.BoxGeometry(.6,2,.6),M(0x7a6a5a)); chim.position.set(1.8,4.6,.8);
+ const door=new THREE.Mesh(new THREE.BoxGeometry(1,1.9,.1),M(0x5a3a1e)); door.position.set(0,.95,-2.27);
+ const w1=new THREE.Mesh(new THREE.BoxGeometry(1,.85,.08),winMat); w1.position.set(-1.9,1.7,-2.27);
+ const w2=w1.clone(); w2.position.x=1.9;
+ const w3=new THREE.Mesh(new THREE.BoxGeometry(.08,.85,1),winMat); w3.position.set(3.02,1.7,0);
+ const w4=w3.clone(); w4.position.x=-3.02;
+ g.add(wall,roof,chim,door,w1,w2,w3,w4);
+ g.traverse(o=>{if(o.isMesh){o.castShadow=true;o.receiveShadow=true;}}); scene.add(g);}
+const houseLight=new THREE.PointLight(0xffb060,0,18,1.6); houseLight.position.set(36.5,H0+2,32.3); scene.add(houseLight);
+// 農田
+const soilMat=M(0x6b4a2e);
+{const soil=new THREE.Mesh(new THREE.BoxGeometry(8.8,.1,7.4),soilMat); soil.position.set(25,H0+.02,25.6); soil.receiveShadow=true; scene.add(soil);}
+const CROPS=[], CROP_COLS=8, CROP_ROWS=5;
+for(let r=0;r<CROP_ROWS;r++)for(let c=0;c<CROP_COLS;c++)CROPS.push({x:21.5+c,z:22.6+r*1.5,planted:false,harvested:false,s:0});
+const CROP_ORDER=[]; for(let r=0;r<CROP_ROWS;r++)for(let c=0;c<CROP_COLS;c++)CROP_ORDER.push(r*CROP_COLS+(r%2?CROP_COLS-1-c:c));
+const cropGeo=new THREE.ConeGeometry(.32,1.2,5); cropGeo.translate(0,.6,0);
+const cropMat=M(0x9be36a), cropMesh=new THREE.InstancedMesh(cropGeo,cropMat,CROPS.length);
+cropMesh.castShadow=true; cropMesh.frustumCulled=false; scene.add(cropMesh);
+// 柴堆
+const logs=[];
+{const lg=new THREE.CylinderGeometry(.17,.17,1.1,6); lg.rotateZ(Math.PI/2);
+ for(let i=0;i<18;i++){const l=new THREE.Mesh(lg,woodM),row=Math.floor(i/6);l.position.set(41,H0+.17+row*.32,34.2+(i%6)*.36+(row%2)*.18);l.castShadow=true;scene.add(l);logs.push(l);}
+ const stump=new THREE.Mesh(new THREE.CylinderGeometry(.35,.42,.5,7),M(0x7a5230)); stump.position.set(CHOP.x,H0+.25,CHOP.z+.8); stump.castShadow=true; scene.add(stump);}
+// 曬衣繩
+const laundry={out:false}, laundryItems=[];
+{[27.6,31.4].forEach(x=>{const p=new THREE.Mesh(new THREE.CylinderGeometry(.05,.06,2.2,5),woodM);p.position.set(x,H0+1.1,35.8);p.castShadow=true;scene.add(p);});
+ const lg=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(27.6,H0+2.1,35.8),new THREE.Vector3(31.4,H0+2.1,35.8)]);
+ scene.add(new THREE.Line(lg,new THREE.LineBasicMaterial({color:0xeeeeee})));
+ const ig=new THREE.BoxGeometry(.6,.7,.03); ig.translate(0,-.35,0);
+ [0xffffff,0x6fa8dc,0xf6b26b,0x93c47d].forEach((c,i)=>{const m=new THREE.Mesh(ig,M(c,{side:THREE.DoubleSide}));m.userData.base=C(c);
+   m.position.set(28.1+i*.95,H0+2.08,35.8);m.castShadow=true;m.visible=false;scene.add(m);laundryItems.push(m);});}
+// 乾草堆、落葉堆
+const hay=new THREE.Group();
+{const hm=M(0xd9b44a),b=new THREE.Mesh(new THREE.CylinderGeometry(1,1.15,1.2,9),hm),tp=new THREE.Mesh(new THREE.ConeGeometry(1.05,1,9),hm);
+ b.position.y=.6; tp.position.y=1.7; b.castShadow=tp.castShadow=true; hay.add(b,tp);}
+hay.position.set(HAY.x,H0,HAY.z); hay.scale.setScalar(.001); hay.visible=false; scene.add(hay);
+const leafPile=new THREE.Mesh(new THREE.SphereGeometry(1.4,9,6,0,Math.PI*2,0,Math.PI/2),M(0xd2691e));
+leafPile.position.set(LEAF.x,H0,LEAF.z); leafPile.userData.s=0; leafPile.visible=false; scene.add(leafPile);
+// 雪人
+const snowman={p:0,g:new THREE.Group(),parts:[]};
+{const sm=M(0xf6f9ff),g=snowman.g; g.position.set(SNOWMAN.x,H0,SNOWMAN.z);
+ [[.75,.65],[.52,1.65],[.36,2.35]].forEach(([r,y])=>{const m=new THREE.Mesh(new THREE.SphereGeometry(r,10,8),sm);m.position.y=y;m.castShadow=true;g.add(m);snowman.parts.push(m);});
+ const deco=new THREE.Group(),eM=M(0x111111);
+ const nose=new THREE.Mesh(new THREE.ConeGeometry(.07,.35,5),M(0xff7f27)); nose.rotation.x=Math.PI/2; nose.position.set(0,2.35,.45); deco.add(nose);
+ [-1,1].forEach(s=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.05,4,3),eM);e.position.set(.13*s,2.45,.31);
+   const arm=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,1,4),woodM);arm.position.set(.8*s,1.75,0);arm.rotation.z=-1*s;deco.add(e,arm);});
+ g.add(deco); snowman.deco=deco; g.visible=false; scene.add(g);}
+// 風箏、釣線
+function mkLine(color){const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.BufferAttribute(new Float32Array(6),3));
+  const l=new THREE.Line(g,new THREE.LineBasicMaterial({color}));l.frustumCulled=false;l.visible=false;scene.add(l);return l;}
+const kiteLine=mkLine(0xffffff), fishLine=mkLine(0xdddddd);
+const kite=new THREE.Group();
+{const body=new THREE.Group(); body.scale.set(1,1.4,1);
+ const d=new THREE.Mesh(new THREE.PlaneGeometry(1,1),new THREE.MeshStandardMaterial({color:0xe74c3c,side:THREE.DoubleSide})); d.rotation.z=Math.PI/4; body.add(d);
+ kite.add(body); const tm=M(0xffd23f);
+ for(let i=0;i<4;i++){const b=new THREE.Mesh(new THREE.BoxGeometry(.18,.12,.02),tm);b.position.set(Math.sin(i)*.15,-1.1-i*.4,0);kite.add(b);}}
+kite.visible=false; scene.add(kite);
+// 煙囪煙霧
+const SMN=70, smP=new Float32Array(SMN*3), smL=new Float32Array(SMN);
+for(let i=0;i<SMN;i++)smL[i]=Math.random();
+const smokeGeo=new THREE.BufferGeometry(); smokeGeo.setAttribute('position',new THREE.BufferAttribute(smP,3));
+const smoke=new THREE.Points(smokeGeo,new THREE.PointsMaterial({color:0xdddddd,size:1.8,map:dotTex,transparent:true,opacity:.5,depthWrite:false}));
+smoke.frustumCulled=false; scene.add(smoke);
+// 輔助位置
+const VDIR=Math.atan2(VIL.z-POND.z,VIL.x-POND.x);
+function pondShore(extra,spread){const a=VDIR+rand(-spread,spread),r=POND.r+extra;return{x:POND.x+Math.cos(a)*r,z:POND.z+Math.sin(a)*r};}
+const FISH=pondShore(2.4,0); FISH.face=Math.atan2(POND.x-FISH.x,POND.z-FISH.z);
+const SHADE=(()=>{let b=trees[0],bd=1e9;for(const t of trees){const d=Math.hypot(t.x-VIL.x,t.z-VIL.z);if(d<bd){bd=d;b=t;}}
+  const a=Math.atan2(VIL.z-b.z,VIL.x-b.x),x=b.x+Math.cos(a)*1.3,z=b.z+Math.sin(a)*1.3;return{x,z,face:Math.atan2(x-b.x,z-b.z)};})();
+const inHouse=(x,z)=>x>33.2&&x<39.8&&z>33.4&&z<38.6;
+function humanTarget(cx,cz,r){for(let i=0;i<30;i++){const a=rand(0,6.28),d=Math.sqrt(Math.random())*r,x=cx+Math.cos(a)*d,z=cz+Math.sin(a)*d;
+  if(Math.abs(x)<45&&Math.abs(z)<45&&Math.hypot(x-POND.x,z-POND.z)>POND.r+3.5&&Math.hypot(x-CAVE.x,z-CAVE.z)>11&&!inHouse(x,z))return{x,z};}return{x:cx,z:cz};}
+
+/* ================= 天空 ================= */
+const sunMesh=new THREE.Mesh(new THREE.SphereGeometry(9,16,12),new THREE.MeshBasicMaterial({color:0xfff2b0,fog:false,transparent:true}));
+const moonMesh=new THREE.Mesh(new THREE.SphereGeometry(6,16,12),new THREE.MeshBasicMaterial({color:0xe8eeff,fog:false,transparent:true}));
+scene.add(sunMesh,moonMesh);
+const stars=(()=>{const p=[];for(let i=0;i<900;i++){const th=rand(0,Math.PI*2),ph=rand(.05,Math.PI/2),r=550;p.push(r*Math.cos(th)*Math.cos(ph),r*Math.sin(ph),r*Math.sin(th)*Math.cos(ph));}
+  const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));
+  const s=new THREE.Points(g,new THREE.PointsMaterial({color:0xffffff,size:1.6,sizeAttenuation:false,transparent:true,opacity:0,fog:false}));scene.add(s);return s;})();
+
+const cloudMat=new THREE.MeshStandardMaterial({color:0xffffff,flatShading:true,roughness:1,transparent:true,opacity:.92});
+const cloudGeo=new THREE.IcosahedronGeometry(1,1), clouds=[];
+for(let i=0;i<18;i++){const g=new THREE.Group(),n=5+Math.floor(Math.random()*4);
+  for(let k=0;k<n;k++){const m=new THREE.Mesh(cloudGeo,cloudMat),s=rand(2.5,4.5);m.scale.set(s,s*.7,s);m.position.set(rand(-6,6),rand(-1,1.2),rand(-3,3));g.add(m);}
+  g.position.set(rand(-95,95),rand(30,42),rand(-80,80)); g.scale.setScalar(.001); scene.add(g); clouds.push({g,thr:(i+.5)/18,s:0});}
+
+/* ================= 天氣粒子 ================= */
+const RN=5000, rainPos=new Float32Array(RN*6), rainP=new Float32Array(RN*3);
+for(let i=0;i<RN;i++){rainP[i*3]=rand(-60,60);rainP[i*3+1]=rand(-1,50);rainP[i*3+2]=rand(-60,60);}
+const rainGeo=new THREE.BufferGeometry(); rainGeo.setAttribute('position',new THREE.BufferAttribute(rainPos,3));
+const rain=new THREE.LineSegments(rainGeo,new THREE.LineBasicMaterial({color:0xb8c8dc,transparent:true,opacity:.5}));
+rain.frustumCulled=false; scene.add(rain);
+function updateRain(dt){
+  const n=Math.floor(RN*clamp(W.rain,0,1)); rainGeo.setDrawRange(0,n*2); if(!n)return;
+  const wx=W.wind*12;
+  for(let i=0;i<n;i++){let x=rainP[i*3],y=rainP[i*3+1],z=rainP[i*3+2];
+    y-=dt*40; x+=wx*dt; if(y<-1.5){y=rand(40,55);x=rand(-60,60);z=rand(-60,60);} if(x>60)x-=120;
+    rainP[i*3]=x;rainP[i*3+1]=y;rainP[i*3+2]=z;
+    const j=i*6;rainPos[j]=x;rainPos[j+1]=y;rainPos[j+2]=z;rainPos[j+3]=x-wx*.03;rainPos[j+4]=y+1.2;rainPos[j+5]=z;}
+  rainGeo.attributes.position.needsUpdate=true;
+}
+const SN=5000, snowP=new Float32Array(SN*3), snowPh=new Float32Array(SN);
+for(let i=0;i<SN;i++){snowP[i*3]=rand(-60,60);snowP[i*3+1]=rand(-1,45);snowP[i*3+2]=rand(-60,60);snowPh[i]=rand(0,100);}
+const snowGeo=new THREE.BufferGeometry(); snowGeo.setAttribute('position',new THREE.BufferAttribute(snowP,3));
+const snow=new THREE.Points(snowGeo,new THREE.PointsMaterial({color:0xffffff,size:.38,map:dotTex,transparent:true,depthWrite:false}));
+snow.frustumCulled=false; scene.add(snow);
+function updateSnow(dt){
+  const n=Math.floor(SN*clamp(W.snow,0,1)); snowGeo.setDrawRange(0,n); if(!n)return;
+  for(let i=0;i<n;i++){const j=i*3;
+    snowP[j+1]-=dt*(2+(i%5)*.3); snowP[j]+=(Math.sin(T*1.3+snowPh[i])*.6+W.wind*6)*dt; snowP[j+2]+=Math.cos(T+snowPh[i])*.4*dt;
+    if(snowP[j+1]<-1.5){snowP[j+1]=rand(38,45);snowP[j]=rand(-60,60);snowP[j+2]=rand(-60,60);} if(snowP[j]>60)snowP[j]-=120;}
+  snowGeo.attributes.position.needsUpdate=true;
+}
+const LN=500, leafP=new Float32Array(LN*3), leafC=new Float32Array(LN*3), leafPh=new Float32Array(LN);
+const AUTUMN_C=[0xd9661a,0xe8a317,0xb8321e,0xc98a2b].map(C), PETAL_C=[0xffc0d6,0xffffff,0xffa6c9].map(C);
+function resetLeaf(i,anyY){if(!decTrees.length)return;const t=pick(decTrees);
+  leafP[i*3]=t.x+rand(-2.2,2.2);leafP[i*3+1]=anyY?rand(0,t.topY):t.topY-rand(.5,2.5);leafP[i*3+2]=t.z+rand(-2.2,2.2);
+  const c=season==='spring'?pick(PETAL_C):pick(AUTUMN_C);leafC[i*3]=c.r;leafC[i*3+1]=c.g;leafC[i*3+2]=c.b;leafPh[i]=rand(0,100);}
+for(let i=0;i<LN;i++)resetLeaf(i,true);
+const leafGeo=new THREE.BufferGeometry();
+leafGeo.setAttribute('position',new THREE.BufferAttribute(leafP,3)); leafGeo.setAttribute('color',new THREE.BufferAttribute(leafC,3));
+const leaves=new THREE.Points(leafGeo,new THREE.PointsMaterial({size:.5,map:dotTex,vertexColors:true,transparent:true,depthWrite:false}));
+leaves.frustumCulled=false; scene.add(leaves);
+let leafAmt=0;
+function updateLeaves(dt){
+  const tgt=(season==='autumn'?1:season==='spring'?.35:0)*(snowCover<.5?1:0)*clamp(.6+W.wind*.8,0,1);
+  leafAmt=lerp(leafAmt,tgt,damp(.8,dt)); const n=Math.floor(LN*leafAmt); leafGeo.setDrawRange(0,n);
+  for(let i=0;i<n;i++){const j=i*3;
+    leafP[j+1]-=dt*(.9+(i%4)*.2); leafP[j]+=(Math.sin(T*2+leafPh[i])*1.2+W.wind*5)*dt; leafP[j+2]+=Math.cos(T*1.7+leafPh[i])*.8*dt;
+    if(leafP[j+1]<terrainH(leafP[j],leafP[j+2]))resetLeaf(i,false);}
+  leafGeo.attributes.position.needsUpdate=true; leafGeo.attributes.color.needsUpdate=true;
+}
+const boltGeo=new THREE.BufferGeometry(); boltGeo.setAttribute('position',new THREE.BufferAttribute(new Float32Array(14*3),3));
+const bolt=new THREE.Line(boltGeo,new THREE.LineBasicMaterial({color:0xffffff,fog:false})); bolt.visible=false; bolt.frustumCulled=false; scene.add(bolt);
+function strike(){let x=rand(-40,40),z=rand(-40,40);const gy=terrainH(x,z),a=boltGeo.attributes.position.array;
+  for(let i=0;i<14;i++){a[i*3]=x;a[i*3+1]=lerp(36,gy,i/13);a[i*3+2]=z;x+=rand(-1.6,1.6);z+=rand(-1.6,1.6);}
+  boltGeo.attributes.position.needsUpdate=true; flash=1;}
+
+const FFN=150, ffBase=[], ffPos=new Float32Array(FFN*3), ffCol=new Float32Array(FFN*3);
+for(let i=0;i<FFN;i++){let q;if(i%2){const a=rand(0,6.28),r=rand(POND.r+3,POND.r+9);q={x:POND.x+Math.cos(a)*r,z:POND.z+Math.sin(a)*r};}else q=randLand();
+  ffBase.push({x:q.x,z:q.z,y:Math.max(terrainH(q.x,q.z),WATER_Y)+rand(.4,2.5),ph:rand(0,100)});}
+const ffGeo=new THREE.BufferGeometry();
+ffGeo.setAttribute('position',new THREE.BufferAttribute(ffPos,3)); ffGeo.setAttribute('color',new THREE.BufferAttribute(ffCol,3));
+const fireflies=new THREE.Points(ffGeo,new THREE.PointsMaterial({size:.5,map:dotTex,vertexColors:true,transparent:true,depthWrite:false,blending:THREE.AdditiveBlending}));
+fireflies.frustumCulled=false; scene.add(fireflies);
+let fireflyLabel='';
+function updateFireflies(){
+  const S=season, amt=(S==='summer'?1:S==='spring'?.3:0)*(1-smooth(.1,.45,daylight))*(1-clamp(W.rain*2,0,1));
+  for(let i=0;i<FFN;i++){const b=ffBase[i],j=i*3;
+    ffPos[j]=b.x+Math.sin(T*.4+b.ph)*1.5; ffPos[j+1]=b.y+Math.sin(T*.7+b.ph*2)*.5; ffPos[j+2]=b.z+Math.cos(T*.5+b.ph)*1.5;
+    const br=(i/FFN)<amt?Math.pow(Math.max(0,Math.sin(T*2.5+b.ph)),3):0;
+    ffCol[j]=.75*br;ffCol[j+1]=br;ffCol[j+2]=.3*br;}
+  ffGeo.attributes.position.needsUpdate=true; ffGeo.attributes.color.needsUpdate=true;
+  if(S==='summer'||S==='spring'){fireflyLabel=W.rain>.3?'下雨時躲在草叢，不發光':daylight>.4?'白天躲在草叢休息':(S==='summer'?'夜間閃爍發光求偶':'初春只出現少量');}
+  else fireflyLabel='以幼蟲形態在土壤中越冬';
+}
+
+/* ================= 生物 ================= */
+class Creature{
+  constructor(){this.g=new THREE.Group();scene.add(this.g);this.label='';}
+  finish(){this.g.traverse(o=>{if(o.isMesh)o.castShadow=true;});}
+  ground(off=0){const p=this.g.position;p.y=Math.max(terrainH(p.x,p.z),WATER_Y-.3)+off;}
+  walkTo(tx,tz,speed,dt){const p=this.g.position,dx=tx-p.x,dz=tz-p.z,d=Math.hypot(dx,dz);if(d<.2)return true;
+    const st=Math.min(d,speed*dt);p.x+=dx/d*st;p.z+=dz/d*st;this.g.rotation.y=lerpAngle(this.g.rotation.y,Math.atan2(dx,dz),damp(8,dt));return false;}
+}
+
+// ---------- 兔子 ----------
+const FUR_BROWN=C(0x9a7350), FUR_WHITE=C(0xf4f4f4);
+const RABBIT_LBL={spring:'繁殖季 · 啃食嫩草',summer:'覓食 · 夏季棕色短毛',autumn:'加緊進食、儲備脂肪',winter:'換上白色冬毛 · 在雪地覓食'};
+class Rabbit extends Creature{
+  constructor(b){
+    super(); this.b=b; this.fur=M(FUR_BROWN.clone());
+    const body=new THREE.Mesh(new THREE.SphereGeometry(.5,8,6),this.fur); body.scale.set(.9,.85,1.25); body.position.y=.5;
+    this.head=new THREE.Mesh(new THREE.SphereGeometry(.32,8,6),this.fur); this.head.position.set(0,.88,.55);
+    const earG=new THREE.BoxGeometry(.11,.5,.07);
+    this.ears=[-1,1].map(s=>{const e=new THREE.Mesh(earG,this.fur);e.position.set(.11*s,1.28,.48);e.rotation.z=-.15*s;return e;});
+    const tail=new THREE.Mesh(new THREE.SphereGeometry(.16,6,5),M(0xffffff)); tail.position.set(0,.6,-.6);
+    const eyeM=M(0x111111), eyes=[-1,1].map(s=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.05,5,4),eyeM);e.position.set(.17*s,.95,.78);return e;});
+    this.body=new THREE.Group(); this.body.add(body,this.head,tail,...this.ears,...eyes);
+    this.g.add(this.body); this.g.scale.setScalar(.75);
+    this.g.position.set(b.x+rand(-3,3),0,b.z+rand(-3,3));
+    this.mode='eat'; this.timer=rand(0,3); this.hop=0; this.hidden=false; this.finish();
+  }
+  update(dt,env,t){
+    const p=this.g.position,S=env.season;
+    this.fur.color.lerp(S==='winter'?FUR_WHITE:FUR_BROWN,damp(.5,dt));
+    let reason=null;
+    if(env.isNight)reason='夜間回洞穴睡覺'; else if(env.storm)reason='雷雨中躲進洞穴';
+    else if(env.raining)reason='躲在洞裡避雨'; else if(env.snowing)reason='風雪中窩在洞裡';
+    let moving=false;
+    if(reason){this.label=reason;
+      if(!this.hidden){moving=!this.walkTo(this.b.x,this.b.z,3.5,dt);if(!moving){this.hidden=true;this.g.visible=false;}}
+    }else{
+      if(this.hidden){this.hidden=false;this.g.visible=true;p.set(this.b.x,0,this.b.z);this.mode='eat';this.timer=1;}
+      this.label=RABBIT_LBL[S];
+      if(this.mode==='move'){moving=!this.walkTo(this.tx,this.tz,S==='winter'?2.2:3,dt);if(!moving){this.mode='eat';this.timer=rand(2,5);}}
+      else{this.timer-=dt;if(this.timer<=0){const q=pickTarget(p.x,p.z,this.b.x,this.b.z,14);this.tx=q.x;this.tz=q.z;this.mode='move';}}
+    }
+    this.hop=moving?this.hop+dt*11:0;
+    const eating=!moving&&this.mode==='eat'&&!reason;
+    this.body.rotation.x=lerp(this.body.rotation.x,eating?.35:0,damp(6,dt));
+    this.head.position.y=.88+(eating?Math.sin(t*14)*.02:0);
+    this.ears.forEach((e,i)=>e.rotation.x=Math.sin(t*3+i)*.12);
+    this.ground(moving?Math.abs(Math.sin(this.hop))*.4:0);
+  }
+}
+
+// ---------- 鹿 ----------
+const DEER_S=C(0xa0522d), DEER_W=C(0x7d6a5a);
+const DEER_LBL={spring:'產仔季 · 母鹿帶小鹿吃嫩草',summer:'紅棕夏毛 · 鹿角生長中（鹿茸）',autumn:'發情期 · 雄鹿角已硬化',winter:'脫角、換灰褐冬毛 · 啃食樹皮嫩枝'};
+const herd={x:-8,z:18,tx:-8,tz:18,wait:3,shelter:false,tree:null};
+function updateHerd(dt,env){
+  herd.shelter=(env.storm||env.raining||env.snowing||env.W.wind>.85)&&!env.isNight;
+  if(env.isNight)return;
+  let tx,tz;
+  if(herd.shelter){
+    if(!herd.tree){let best=null,bd=1e9;for(const t of trees){const pref=(env.season==='winter'&&t.type==='pine')?.6:1;const d=Math.hypot(t.x-herd.x,t.z-herd.z)*pref;if(d<bd){bd=d;best=t;}}herd.tree=best;}
+    tx=herd.tree.x+1.5; tz=herd.tree.z+1.5;
+  }else{
+    herd.tree=null;
+    if(Math.hypot(herd.tx-herd.x,herd.tz-herd.z)<.5){herd.wait-=dt;if(herd.wait<=0){const q=pickTarget(herd.x,herd.z,0,0,40,5);herd.tx=q.x;herd.tz=q.z;herd.wait=rand(6,14);}}
+    tx=herd.tx; tz=herd.tz;
+  }
+  const dx=tx-herd.x,dz=tz-herd.z,d=Math.hypot(dx,dz);
+  if(d>.3){const sp=(herd.shelter?3:(env.season==='winter'?.8:1.3))*dt;herd.x+=dx/d*Math.min(d,sp);herd.z+=dz/d*Math.min(d,sp);}
+}
+class Deer extends Creature{
+  constructor(o={}){
+    super(); this.male=!!o.male; this.fawn=!!o.fawn; this.mom=o.mom||null;
+    this.coat=M(DEER_S.clone()); const white=M(0xf1e6d6),dark=M(0x2a1d14);
+    this.bodyG=new THREE.Group(); this.g.add(this.bodyG);
+    const body=new THREE.Mesh(new THREE.BoxGeometry(.8,.75,1.7),this.coat); body.position.y=1.3;
+    const legG=new THREE.BoxGeometry(.15,.95,.15); legG.translate(0,-.475,0);
+    this.legs=[[-.27,.65],[.27,.65],[-.27,-.65],[.27,-.65]].map(([x,z])=>{const l=new THREE.Mesh(legG,this.coat);l.position.set(x,.98,z);return l;});
+    this.neck=new THREE.Group(); this.neck.position.set(0,1.5,.75);
+    const neckM=new THREE.Mesh(new THREE.BoxGeometry(.28,1,.3),this.coat); neckM.position.set(0,.4,.12); neckM.rotation.x=.35;
+    const head=new THREE.Mesh(new THREE.BoxGeometry(.34,.34,.7),this.coat); head.position.set(0,.92,.38);
+    const nose=new THREE.Mesh(new THREE.BoxGeometry(.18,.16,.12),dark); nose.position.set(0,.88,.76);
+    const earG=new THREE.BoxGeometry(.28,.08,.14);
+    const ears=[-1,1].map(s=>{const e=new THREE.Mesh(earG,this.coat);e.position.set(.25*s,1.08,.18);e.rotation.z=.4*s;return e;});
+    this.antlers=new THREE.Group(); this.antlers.position.set(0,1.1,.25);
+    if(this.male){const am=M(0xd8c7a0),mg=new THREE.CylinderGeometry(.03,.05,.8,4),tg=new THREE.CylinderGeometry(.02,.035,.4,4);mg.translate(0,.4,0);tg.translate(0,.2,0);
+      [-1,1].forEach(s=>{const a=new THREE.Group();a.rotation.z=-.5*s;a.position.x=.1*s;
+        const m1=new THREE.Mesh(mg,am),t1=new THREE.Mesh(tg,am),t2=new THREE.Mesh(tg,am);t1.position.y=.35;t1.rotation.x=.7;t2.position.y=.6;t2.rotation.z=-.6*s;
+        a.add(m1,t1,t2);this.antlers.add(a);});}
+    this.neck.add(neckM,head,nose,...ears,this.antlers);
+    const tail=new THREE.Mesh(new THREE.BoxGeometry(.18,.25,.1),white); tail.position.set(0,1.5,-.88);
+    this.bodyG.add(body,...this.legs,this.neck,tail);
+    if(this.fawn)for(let i=0;i<6;i++){const sp=new THREE.Mesh(new THREE.SphereGeometry(.07,4,3),white);sp.position.set(pick([-.41,.41]),rand(1.25,1.55),rand(-.6,.6));this.bodyG.add(sp);}
+    this.g.scale.setScalar(this.fawn?.55:1);
+    this.off={x:rand(-4,4),z:rand(-4,4)}; this.graze=false; this.timer=rand(1,4); this.lie=0; this.walkPh=0; this.walking=false;
+    this.g.position.set(herd.x+this.off.x,0,herd.z+this.off.z); this.g.rotation.y=rand(0,6);
+    this.finish();
+  }
+  update(dt,env){
+    const S=env.season;
+    this.coat.color.lerp(S==='winter'?DEER_W:DEER_S,damp(.5,dt));
+    const at={spring:.45,summer:.8,autumn:1,winter:0}[S];
+    const sc=lerp(this.antlers.scale.x,at,damp(1,dt)); this.antlers.scale.setScalar(Math.max(sc,.001)); this.antlers.visible=sc>.03;
+    if(this.fawn){const show=S==='spring'||S==='summer';this.g.visible=show;if(!show)return;}
+    let tx,tz;
+    if(this.fawn&&this.mom){const m=this.mom.g.position;tx=m.x+1.3;tz=m.z-1;}
+    else{const k=herd.shelter?.45:1;tx=herd.x+this.off.x*k;tz=herd.z+this.off.z*k;}
+    let moving=false,headDown=0;
+    const sleep=env.isNight;
+    this.lie=lerp(this.lie,sleep?1:0,damp(1.5,dt));
+    if(sleep){this.label='夜間臥地休息、反芻';}
+    else{
+      const d=Math.hypot(tx-this.g.position.x,tz-this.g.position.z);
+      if(d>1.5||(this.walking&&d>.3)){this.walking=true;moving=!this.walkTo(tx,tz,d>8?4:1.7,dt);if(!moving)this.walking=false;}
+      else{this.walking=false;this.timer-=dt;if(this.timer<=0){this.graze=!this.graze;this.timer=this.graze?rand(3,7):rand(1.5,3);}headDown=this.graze?1:0;}
+      this.label=herd.shelter?(env.snowing?'躲在樹下避風雪':'聚在樹下避雨'):DEER_LBL[S];
+    }
+    this.neck.rotation.x=lerp(this.neck.rotation.x,headDown*2.1+(sleep?.3:0),damp(3,dt));
+    if(moving)this.walkPh+=dt*9;
+    this.legs.forEach((l,i)=>{const ph=(i===0||i===3)?0:Math.PI;l.rotation.x=moving?Math.sin(this.walkPh+ph)*.5:lerp(l.rotation.x,0,damp(5,dt));l.scale.y=1-this.lie*.8;});
+    this.bodyG.position.y=-this.lie*.78;
+    this.ground();
+  }
+}
+
+// ---------- 鳥（含遷徙） ----------
+const flock={phase:'present',center:new THREE.Vector3(0,17,0),leader:new THREE.Vector3(),gather:0,ang:0};
+let birds=[];
+function updateFlock(dt,env){
+  flock.ang+=dt*.15; flock.center.set(Math.cos(flock.ang)*22,17+Math.sin(flock.ang*2)*3,Math.sin(flock.ang)*22);
+  const away=env.season==='autumn'||env.season==='winter';
+  if(away){
+    if(flock.phase==='present'){if(env.season==='winter')flock.gather=99;flock.gather+=dt;if(flock.gather>8){flock.phase='leaving';flock.leader.copy(flock.center);}}
+    else if(flock.phase==='returning')flock.phase='leaving';
+    if(flock.phase==='leaving'){flock.leader.x+=(0-flock.leader.x)*damp(.3,dt);flock.leader.y=Math.min(40,flock.leader.y+dt*1.5);flock.leader.z+=dt*13;
+      if(flock.leader.z>240)flock.phase='gone';}
+  }else{
+    flock.gather=0;
+    if(flock.phase==='gone'){flock.phase='returning';flock.leader.set(0,40,240);
+      birds.forEach(b=>{b.g.visible=true;b.g.position.set(flock.leader.x-b.vOff.x,flock.leader.y,flock.leader.z-b.vOff.z);b.vel.set(0,0,-10);});}
+    else if(flock.phase==='leaving')flock.phase='returning';
+    if(flock.phase==='returning'){const d=_v1.copy(flock.center).sub(flock.leader),L=d.length();
+      if(L<4)flock.phase='present';else flock.leader.addScaledVector(d.normalize(),Math.min(L,13*dt));}
+  }
+}
+class Bird extends Creature{
+  constructor(i){
+    super(); this.i=i;
+    const m=M([0x3b5b92,0xc0392b,0x6d4c41,0x2c3e50,0xe1b12c][i%5]);
+    const body=new THREE.Mesh(new THREE.SphereGeometry(.25,7,5),m); body.scale.set(.8,.7,1.5);
+    const head=new THREE.Mesh(new THREE.SphereGeometry(.15,6,5),m); head.position.set(0,.12,.32);
+    const beak=new THREE.Mesh(new THREE.ConeGeometry(.05,.16,4),M(0xf0a020)); beak.rotation.x=Math.PI/2; beak.position.set(0,.1,.5);
+    const tail=new THREE.Mesh(new THREE.BoxGeometry(.2,.03,.28),m); tail.position.set(0,.03,-.42);
+    const wg=new THREE.BoxGeometry(.7,.03,.28), gR=wg.clone(), gL=wg.clone(); gR.translate(.35,0,0); gL.translate(-.35,0,0);
+    this.wR=new THREE.Mesh(gR,m); this.wR.position.x=.12; this.wL=new THREE.Mesh(gL,m); this.wL.position.x=-.12;
+    this.g.add(body,head,beak,tail,this.wR,this.wL); this.g.scale.setScalar(1.3);
+    this.vel=new THREE.Vector3(rand(-1,1),0,rand(-1,1));
+    this.off=new THREE.Vector3(rand(-7,7),rand(-2,3),rand(-7,7));
+    const k=Math.ceil(i/2),side=i===0?0:(i%2?1:-1); this.vOff=new THREE.Vector3(side*k*1.8,0,-k*1.8);
+    this.perch=pick(trees); this.pOff={x:rand(-.7,.7),z:rand(-.7,.7)};
+    this.g.position.set(rand(-20,20),rand(14,20),rand(-20,20)); this.flap=rand(0,6);
+    this.finish();
+  }
+  update(dt,env,t){
+    const p=this.g.position,ph=flock.phase;
+    if(ph==='gone'){this.g.visible=false;this.label='已飛到南方溫暖地區越冬';return;}
+    this.g.visible=true;
+    let tgt,perch=false,speed=9;
+    if(ph==='leaving'||ph==='returning'){
+      const s=ph==='leaving'?1:-1;
+      tgt=_v1.set(flock.leader.x+this.vOff.x*s,flock.leader.y,flock.leader.z+this.vOff.z*s);
+      speed=18; this.label=ph==='leaving'?'排成 V 字隊形南遷':'春天北返歸來';
+    }else{
+      const rest=env.isNight||env.raining||env.storm||env.snowing;
+      if(rest){const tr=this.perch,pine=tr.type==='pine';
+        tgt=_v1.set(tr.x+(pine?0:this.pOff.x),tr.topY+(pine?.15:-.2),tr.z+(pine?0:this.pOff.z)); perch=true; speed=8;
+        this.label=env.isNight?'夜宿樹梢':'停在樹上避雨';}
+      else{const k=env.season==='autumn'?.4:1;
+        tgt=_v1.copy(flock.center).addScaledVector(this.off,k); tgt.x+=Math.sin(t*.7+this.i)*2; tgt.y+=Math.sin(t*1.3+this.i*2);
+        this.label={spring:'北返後求偶、築巢',summer:'捕捉昆蟲、育雛',autumn:'集結成群，準備南遷',winter:'準備南遷'}[env.season];}
+    }
+    const to=_v2.copy(tgt).sub(p),d=to.length();
+    if(perch&&d<.35){p.copy(tgt);this.vel.set(0,0,0);this.g.rotation.x=0;this.g.rotation.z=0;
+      this.wR.rotation.z=lerp(this.wR.rotation.z,-.15,.2);this.wL.rotation.z=-this.wR.rotation.z;return;}
+    to.normalize().multiplyScalar(Math.min(speed,d*1.5+1.5));
+    this.vel.lerp(to,damp(2.5,dt)); p.addScaledVector(this.vel,dt);
+    if(this.vel.lengthSq()>.01)this.g.lookAt(_v3.copy(p).add(this.vel));
+    this.flap+=dt*(perch&&d<3?20:14); const a=Math.sin(this.flap)*.75; this.wR.rotation.z=a; this.wL.rotation.z=-a;
+  }
+}
+
+// ---------- 蝴蝶 ----------
+class Butterfly extends Creature{
+  constructor(){
+    super(); const wm=new THREE.MeshStandardMaterial({color:pick([0xffb703,0xff6fb5,0x8ecae6,0xffffff,0xf77f00,0xb388ff]),side:THREE.DoubleSide,roughness:.7});
+    const wg=new THREE.PlaneGeometry(.42,.36); wg.rotateX(-Math.PI/2);
+    const gR=wg.clone(),gL=wg.clone(); gR.translate(.22,0,0); gL.translate(-.22,0,0);
+    this.wR=new THREE.Mesh(gR,wm); this.wL=new THREE.Mesh(gL,wm);
+    const body=new THREE.Mesh(new THREE.CylinderGeometry(.03,.03,.38,4),M(0x222222)); body.rotation.x=Math.PI/2;
+    this.g.add(this.wR,this.wL,body);
+    const q=randLand(1); this.g.position.set(q.x,terrainH(q.x,q.z)+1.5,q.z);
+    this.fi=-1; this.mode='fly'; this.timer=0; this.flap=rand(0,6); this.shown=1; this.finish();
+  }
+  update(dt,env,t){
+    const S=env.season,p=this.g.position,inSeason=S==='spring'||S==='summer';
+    const active=inSeason&&env.daylight>.45&&!env.raining&&!env.storm&&!env.snowing&&env.W.wind<.75;
+    this.shown=lerp(this.shown,active?1:0,damp(1.5,dt));
+    this.g.scale.setScalar(Math.max(.001,this.shown)); this.g.visible=this.shown>.02;
+    if(!active){
+      this.label=!inSeason?(S==='autumn'?'產卵後死亡，以卵/蛹越冬':'以卵或蛹的形態越冬'):env.daylight<=.45?'夜間停在葉背休息':(env.raining||env.storm)?'躲在葉下避雨':'風太大，躲藏中';
+      this.wR.rotation.z=1.2; this.wL.rotation.z=-1.2; return;
+    }
+    this.label=S==='spring'?'羽化成蝶、採蜜授粉':'吸食花蜜、交配產卵';
+    if(this.fi<0||flowers[this.fi].s<.5){const vis=[];for(let i=0;i<FN;i++)if(flowers[i].s>.8)vis.push(i);this.fi=vis.length?pick(vis):-1;this.mode='fly';}
+    let tx,ty,tz;
+    if(this.fi>=0){const f=flowers[this.fi];tx=f.x;ty=f.y+.75;tz=f.z;}
+    else{if(!this.wp||Math.random()<.005)this.wp=randLand(1);tx=this.wp.x;tz=this.wp.z;ty=terrainH(tx,tz)+1.5;}
+    if(this.mode==='fly'){
+      const dx=tx-p.x,dy=ty-p.y,dz=tz-p.z,d=Math.hypot(dx,dy,dz)||1e-6;
+      if(d<.25&&this.fi>=0){this.mode='sip';this.timer=rand(2,4);}
+      else{const sp=Math.min(d,2.6*dt);p.x+=dx/d*sp+Math.sin(t*5+this.flap)*dt*.6;p.y+=dy/d*sp+Math.sin(t*7)*dt*.8;p.z+=dz/d*sp;
+        this.g.rotation.y=lerpAngle(this.g.rotation.y,Math.atan2(dx,dz),damp(4,dt));}
+      this.flap+=dt*22; const a=Math.sin(this.flap)*1.1; this.wR.rotation.z=a; this.wL.rotation.z=-a;
+    }else{
+      this.timer-=dt; this.flap+=dt*4; const a=.9+Math.sin(this.flap)*.3; this.wR.rotation.z=a; this.wL.rotation.z=-a;
+      if(this.timer<=0){this.mode='fly';this.fi=-1;}
+    }
+  }
+}
+
+// ---------- 松鼠 ----------
+const nuts=[]; let storedNuts=0, nutTimer=0;
+const nutGeo=new THREE.SphereGeometry(.16,6,5), nutMat=M(0x7a4a22);
+function updateNuts(dt){
+  if(season!=='autumn'){if(nuts.length){nuts.forEach(n=>{scene.remove(n.mesh);n.gone=true;});nuts.length=0;}return;}
+  nutTimer-=dt;
+  if(nutTimer<=0&&nuts.length<18&&decTrees.length){nutTimer=.8;const tr=pick(decTrees),a=rand(0,6.28),r=rand(1,3),x=tr.x+Math.cos(a)*r,z=tr.z+Math.sin(a)*r;
+    if(isLand(x,z,-2)){const mesh=new THREE.Mesh(nutGeo,nutMat);mesh.position.set(x,terrainH(x,z)+.12,z);mesh.castShadow=true;scene.add(mesh);nuts.push({mesh,x,z,claim:null,gone:false});}}
+}
+class Squirrel extends Creature{
+  constructor(home){
+    super(); this.home=home; const m=M(0x9c5b2e),belly=M(0xe8cfa8);
+    const body=new THREE.Mesh(new THREE.SphereGeometry(.35,7,6),m); body.scale.set(.8,.9,1.2); body.position.y=.4;
+    const bel=new THREE.Mesh(new THREE.SphereGeometry(.22,6,5),belly); bel.position.set(0,.38,.18);
+    this.head=new THREE.Mesh(new THREE.SphereGeometry(.22,7,6),m); this.head.position.set(0,.72,.35);
+    const ears=[-1,1].map(s=>{const e=new THREE.Mesh(new THREE.ConeGeometry(.06,.16,4),m);e.position.set(.1*s,.94,.32);return e;});
+    this.tail=new THREE.Mesh(new THREE.SphereGeometry(.3,7,6),m); this.tail.scale.set(.6,1.5,.6); this.tail.position.set(0,.8,-.45);
+    this.g.add(body,bel,this.head,...ears,this.tail); this.g.scale.setScalar(.85); this.g.rotation.order='YXZ';
+    this.hx=home.x+.42; this.hz=home.z+.42;
+    this.g.position.set(this.hx+rand(-3,3),0,this.hz+rand(-3,3));
+    this.mode='idle'; this.timer=rand(1,3); this.climb=0; this.hidden=false; this.carry=null; this.nut=null; this.hop=0; this.finish();
+  }
+  wander(dt,r,arriveMode='idle',arriveTime=[1.5,4]){
+    const p=this.g.position;
+    if(this.mode==='move'){const m=!this.walkTo(this.tx,this.tz,3.5,dt);if(!m){this.mode=arriveMode;this.timer=rand(...arriveTime);}return m;}
+    this.timer-=dt;if(this.timer<=0){const q=pickTarget(p.x,p.z,this.hx,this.hz,r);this.tx=q.x;this.tz=q.z;this.mode='move';}
+    return false;
+  }
+  update(dt,env,t){
+    const S=env.season,p=this.g.position,faceTree=Math.atan2(this.home.x-this.hx,this.home.z-this.hz);
+    let moving=false,pitch=0,dig=false;
+    if(S!=='autumn'){if(this.carry){this.head.remove(this.carry.mesh);this.carry=null;storedNuts++;}this.nut=null;}
+    let hide=null;
+    if(env.isNight)hide='回樹洞睡覺'; else if(env.storm||env.raining)hide='躲在樹洞裡避雨';
+    else if(S==='winter'&&(env.snowing||env.temp<-5))hide='窩在巢中靠存糧過冬';
+    if(hide){
+      this.label=hide;
+      if(!this.hidden){
+        if(this.mode!=='climbUp'){if(this.walkTo(this.hx,this.hz,4.5,dt))this.mode='climbUp';else moving=true;}
+        else{this.climb+=dt*2.2;pitch=-Math.PI/2;this.g.rotation.y=faceTree;if(this.climb>this.home.trunkTop){this.hidden=true;this.g.visible=false;}}
+      }
+    }else{
+      if(this.hidden||this.mode==='climbUp'){if(this.hidden){this.hidden=false;this.g.visible=true;p.x=this.hx;p.z=this.hz;this.climb=this.home.trunkTop;}this.mode='down';}
+      if(this.mode==='down'){this.climb-=dt*2.2;pitch=-Math.PI/2;this.g.rotation.y=faceTree;this.label='從樹上爬下來';if(this.climb<=0){this.climb=0;this.mode='idle';this.timer=.5;}}
+      else if(S==='autumn'){
+        if(this.carry){moving=!this.walkTo(this.hx,this.hz,4.5,dt);this.label='把堅果搬回樹洞儲存';
+          if(!moving){this.head.remove(this.carry.mesh);this.carry=null;storedNuts++;this.mode='idle';this.timer=.5;}}
+        else{
+          if(this.nut&&this.nut.gone)this.nut=null;
+          if(!this.nut){let best=null,bd=1e9;for(const n of nuts){if(n.claim&&n.claim!==this)continue;const d=Math.hypot(n.x-p.x,n.z-p.z);if(d<bd){bd=d;best=n;}}if(best){best.claim=this;this.nut=best;}}
+          if(this.nut){this.label='收集掉落的堅果';moving=!this.walkTo(this.nut.x,this.nut.z,4.5,dt);
+            if(!moving){const n=this.nut;n.gone=true;nuts.splice(nuts.indexOf(n),1);this.head.add(n.mesh);n.mesh.position.set(0,-.12,.22);this.carry=n;this.nut=null;}}
+          else{moving=this.wander(dt,12);this.label='四處尋找堅果';}
+        }
+      }else if(S==='winter'){
+        if(this.mode==='dig'){dig=true;this.timer-=dt;this.label='挖出秋天埋藏的堅果';if(this.timer<=0){storedNuts=Math.max(0,storedNuts-1);this.mode='idle';this.timer=rand(2,4);}}
+        else{moving=this.wander(dt,6,'dig',[2.5,3.5]);this.label='雪地中短暫外出';}
+      }else{
+        moving=this.wander(dt,15);
+        this.label=S==='spring'?'繁殖期 · 覓食嫩芽與種子':'活躍覓食、在樹間奔跑';
+      }
+    }
+    this.hop=moving?this.hop+dt*14:0;
+    this.g.rotation.x=pitch!==0?pitch:(dig?.45+Math.sin(t*16)*.12:0);
+    this.tail.rotation.x=-.35+Math.sin(t*4+this.hx)*.12;
+    this.ground(this.climb+(moving?Math.abs(Math.sin(this.hop))*.25:0));
+  }
+}
+
+// ---------- 熊 ----------
+class Bear extends Creature{
+  constructor(){
+    super(); const m=M(0x4a3222),sn=M(0x8a6a4a),dk=M(0x111111);
+    this.bodyG=new THREE.Group(); this.g.add(this.bodyG);
+    this.body=new THREE.Mesh(new THREE.SphereGeometry(1,10,8),m); this.body.position.y=1.5;
+    this.head=new THREE.Group(); this.head.position.set(0,2,1.55);
+    const hd=new THREE.Mesh(new THREE.SphereGeometry(.62,9,7),m);
+    const snout=new THREE.Mesh(new THREE.BoxGeometry(.42,.32,.5),sn); snout.position.set(0,-.12,.58);
+    const nose=new THREE.Mesh(new THREE.SphereGeometry(.1,5,4),dk); nose.position.set(0,-.02,.85);
+    const ears=[-1,1].map(s=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.2,6,5),m);e.position.set(.42*s,.5,-.05);return e;});
+    const eyes=[-1,1].map(s=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.07,5,4),dk);e.position.set(.24*s,.15,.52);return e;});
+    this.head.add(hd,snout,nose,...ears,...eyes);
+    const legG=new THREE.CylinderGeometry(.3,.28,1.1,7); legG.translate(0,-.55,0);
+    this.legs=[[-.6,.9],[.6,.9],[-.6,-.9],[.6,-.9]].map(([x,z])=>{const l=new THREE.Mesh(legG,m);l.position.set(x,1.1,z);return l;});
+    this.bodyG.add(this.body,this.head,...this.legs);
+    this.g.position.set(CAVE_ENT.x,0,CAVE_ENT.z); this.g.rotation.y=Math.atan2(caveDir.x,caveDir.y);
+    this.fat=.85; this.hib=false; this.mode='act'; this.timer=2; this.atPond=false; this.lie=0; this.walkPh=0; this.finish();
+  }
+  update(dt,env,t){
+    const S=env.season,p=this.g.position;
+    this.fat=lerp(this.fat,{spring:.82,summer:1,autumn:1.32,winter:1.3}[S],damp(.06,dt));
+    this.body.scale.set(1.05*this.fat,.95+.12*this.fat,1.6+.1*this.fat);
+    let moving=false,sleep=false,swipe=false,eat=false;
+    if(S==='winter'||env.storm){
+      if(!this.hib){
+        if(this.mode!=='enter'){if(this.walkTo(CAVE_ENT.x,CAVE_ENT.z,2.8,dt))this.mode='enter';else moving=true;}
+        else{if(this.walkTo(CAVE_IN.x,CAVE_IN.z,1.5,dt)){this.hib=true;this.g.visible=false;}else moving=true;}
+        this.label=S==='winter'?'體脂充足，走進洞穴準備冬眠':'雷雨來了，躲進洞穴';
+      }else this.label=S==='winter'?'冬眠中 💤 心跳與體溫下降，靠脂肪維生':'在洞穴中躲避雷雨';
+    }else{
+      if(this.hib){this.hib=false;this.g.visible=true;p.x=CAVE_IN.x;p.z=CAVE_IN.z;this.mode='exit';}
+      if(this.mode==='exit'||this.mode==='enter'){if(this.walkTo(CAVE_ENT.x,CAVE_ENT.z,1.6,dt)){this.mode='act';this.timer=1;}else moving=true;this.label=S==='spring'?'結束冬眠，走出洞穴':'走出洞穴';}
+      else if(env.isNight){sleep=true;this.label='夜間蜷縮睡覺';}
+      else{
+        if(this.mode==='move'){moving=!this.walkTo(this.tx,this.tz,2.2,dt);if(!moving){this.mode='act';this.timer=rand(5,9);}}
+        else{
+          this.timer-=dt;
+          if(this.atPond){swipe=true;this.g.rotation.y=lerpAngle(this.g.rotation.y,Math.atan2(POND.x-p.x,POND.z-p.z),damp(4,dt));}else eat=true;
+          if(this.timer<=0){this.atPond=false;let q=null;
+            if(S==='summer'&&Math.random()<.65){for(let k=0;k<25;k++){const a=Math.random()*Math.PI*2,x=POND.x+Math.cos(a)*(POND.r+3.6),z=POND.z+Math.sin(a)*(POND.r+3.6);
+              if(isLand(x,z)&&!blocked(p.x,p.z,x,z)){q={x,z};break;}}if(q)this.atPond=true;}
+            if(!q&&S==='autumn'&&decTrees.length){const tr=pick(decTrees);q={x:tr.x+1.8,z:tr.z+1.8};}
+            if(!q)q=pickTarget(p.x,p.z,-5,-5,35,2);
+            this.tx=q.x;this.tz=q.z;this.mode='move';}
+        }
+        this.label={spring:'剛結束冬眠，身形消瘦，覓食嫩芽與昆蟲',summer:(this.atPond&&this.mode==='act')?'在池邊用熊掌捕魚':'四處覓食',autumn:'暴食漿果、堅果，增肥準備冬眠',winter:''}[S];
+      }
+    }
+    this.lie=lerp(this.lie,sleep?1:0,damp(1.2,dt));
+    if(moving)this.walkPh+=dt*5;
+    this.bodyG.position.y=-this.lie*.85;
+    this.legs.forEach((l,i)=>{l.scale.y=1-this.lie*.75;const ph=(i===0||i===3)?0:Math.PI;
+      l.rotation.x=moving?Math.sin(this.walkPh+ph)*.45:(swipe&&i===0?-1-Math.sin(t*5)*.6:lerp(l.rotation.x,0,damp(5,dt)));});
+    this.head.rotation.x=eat?.5+Math.sin(t*6)*.1:(sleep?.4:0);
+    this.ground();
+  }
+}
+
+// ---------- 魚 ----------
+const fishMat=M(0xff8c3a), fishes=[];
+for(let i=0;i<3;i++){const m=new THREE.Mesh(new THREE.SphereGeometry(.35,6,5),fishMat);m.scale.set(.5,.7,1.5);m.visible=false;scene.add(m);fishes.push({m,t:rand(0,5),cyc:rand(4,7),on:false});}
+let fishLabel='';
+function updateFish(dt){
+  const frozen=freeze>.3;
+  fishLabel=frozen?'在冰層下緩慢游動（代謝降低）':{spring:'產卵繁殖',summer:'活躍覓食、躍出水面',autumn:'大量進食',winter:'游動變慢'}[season];
+  for(const f of fishes){
+    if(frozen){f.m.visible=false;continue;}
+    f.t+=dt*(season==='summer'?1.4:1); const u=(f.t%f.cyc)/1.1;
+    if(u<1){if(!f.on){f.on=true;const a=rand(0,6.28),r=rand(0,POND.r-2);f.sx=POND.x+Math.cos(a)*r;f.sz=POND.z+Math.sin(a)*r;f.dir=rand(0,6.28);}
+      f.m.visible=true;
+      const x=f.sx+Math.sin(f.dir)*u*2,z=f.sz+Math.cos(f.dir)*u*2,y=WATER_Y+Math.sin(u*Math.PI)*1.3;
+      f.m.position.set(x,y,z); f.m.lookAt(x+Math.sin(f.dir)*2,y+Math.cos(u*Math.PI)*4,z+Math.cos(f.dir)*2);
+    }else{f.m.visible=false;f.on=false;}
+  }
+}
+
+/* ================= 人類 ================= */
+const SKIN=C(0xf1c27d), RAINC=C(0xf2c230);
+function stickMesh(len,r=.03){const g=new THREE.CylinderGeometry(r,r,len,5);g.rotateX(Math.PI/2);g.translate(0,0,len/2-.12);return new THREE.Mesh(g,woodM);}
+function mkTools(){
+  const tl={};
+  tl.hoe=new THREE.Group(); tl.hoe.add(stickMesh(1.5)); {const b=new THREE.Mesh(new THREE.BoxGeometry(.26,.3,.04),metalM);b.position.set(0,-.14,1.32);tl.hoe.add(b);}
+  tl.shovel=new THREE.Group(); tl.shovel.add(stickMesh(1.3)); {const b=new THREE.Mesh(new THREE.BoxGeometry(.45,.04,.4),metalM);b.position.set(0,0,1.3);tl.shovel.add(b);}
+  tl.axe=new THREE.Group(); tl.axe.add(stickMesh(.9)); {const b=new THREE.Mesh(new THREE.BoxGeometry(.06,.28,.22),metalM);b.position.set(0,-.08,.68);tl.axe.add(b);}
+  tl.sickle=new THREE.Group(); tl.sickle.add(stickMesh(.4)); {const b=new THREE.Mesh(new THREE.TorusGeometry(.2,.025,4,10,Math.PI),metalM);b.position.set(0,0,.42);b.rotation.y=Math.PI/2;tl.sickle.add(b);}
+  tl.rod=new THREE.Group(); tl.rod.add(stickMesh(2.6,.018)); tl.rod.tip=new THREE.Object3D(); tl.rod.tip.position.set(0,0,2.45); tl.rod.add(tl.rod.tip);
+  tl.can=new THREE.Group(); {const cm=M(0x4f8fbf),b=new THREE.Mesh(new THREE.CylinderGeometry(.13,.15,.28,8),cm);b.position.set(0,-.1,.1);
+    const sp=new THREE.Mesh(new THREE.CylinderGeometry(.02,.03,.35,4),cm);sp.rotation.x=1;sp.position.set(0,-.05,.32);tl.can.add(b,sp);}
+  return tl;
+}
+class Human extends Creature{
+  constructor(o){
+    super(); this.kid=!!o.kid; this.idx=o.idx||0; this.hasHat=!!o.hat;
+    this.s=this.kid?.65:1; this.speed=this.kid?3:2.6;
+    this.shirtC=C(o.shirt); this.coatC=C(o.coat); this.beanieC=C(o.beanie);
+    this.shirt=M(this.shirtC.clone()); this.armM=M(this.shirtC.clone()); this.beanieM=M(this.beanieC.clone());
+    const pants=M(o.pants),skin=M(SKIN),hairM=M(o.hair),dk=M(0x111111);
+    this.body=new THREE.Group(); this.g.add(this.body);
+    const legG=new THREE.BoxGeometry(.2,.8,.22); legG.translate(0,-.4,0);
+    this.legs=[-1,1].map(s=>{const l=new THREE.Mesh(legG,pants);l.position.set(.13*s,.8,0);this.body.add(l);return l;});
+    this.upper=new THREE.Group(); this.upper.position.y=.8; this.body.add(this.upper);
+    this.torso=new THREE.Mesh(new THREE.BoxGeometry(.56,.72,.32),this.shirt); this.torso.position.y=.36;
+    const armG=new THREE.BoxGeometry(.15,.66,.15); armG.translate(0,-.3,0);
+    this.arms=[-1,1].map(s=>{const a=new THREE.Group();a.position.set(.37*s,.68,0);a.add(new THREE.Mesh(armG,this.armM));
+      const hd=new THREE.Mesh(new THREE.SphereGeometry(.08,5,4),skin);hd.position.y=-.66;a.add(hd);this.upper.add(a);return a;});
+    this.hand=this.arms[1].children[1];
+    const head=new THREE.Mesh(new THREE.SphereGeometry(.21,8,6),skin); head.position.y=.96;
+    const hair=new THREE.Mesh(new THREE.SphereGeometry(.225,8,6,0,Math.PI*2,0,Math.PI*.55),hairM); hair.position.y=.98; hair.rotation.x=-.3;
+    const eyes=[-1,1].map(s=>{const e=new THREE.Mesh(new THREE.SphereGeometry(.035,4,3),dk);e.position.set(.08*s,.98,.19);return e;});
+    this.upper.add(this.torso,head,hair,...eyes);
+    if(o.longHair){const lh=new THREE.Mesh(new THREE.BoxGeometry(.4,.5,.12),hairM);lh.position.set(0,.8,-.16);this.upper.add(lh);}
+    this.hat=new THREE.Group();
+    if(o.hat){const hm=M(o.hat),R=this.kid?.32:.42;const brim=new THREE.Mesh(new THREE.CylinderGeometry(R,R,.04,10),hm);brim.position.y=1.12;
+      const cr=new THREE.Mesh(new THREE.CylinderGeometry(.19,.23,.18,10),hm);cr.position.y=1.2;this.hat.add(brim,cr);this.upper.add(this.hat);}
+    this.beanie=new THREE.Mesh(new THREE.SphereGeometry(.24,8,6,0,Math.PI*2,0,Math.PI*.5),this.beanieM); this.beanie.position.y=1.0;
+    const pom=new THREE.Mesh(new THREE.SphereGeometry(.07,5,4),this.beanieM); pom.position.y=.25; this.beanie.add(pom);
+    this.scarf=new THREE.Mesh(new THREE.BoxGeometry(.48,.12,.36),M(0xc0392b)); this.scarf.position.y=.74;
+    this.upper.add(this.beanie,this.scarf);
+    this.umb=new THREE.Group();
+    {const st=new THREE.Mesh(new THREE.CylinderGeometry(.025,.025,1.4,4),woodM);st.position.y=1.75;
+     const cv=new THREE.Mesh(new THREE.ConeGeometry(.85,.38,8,1,true),M(o.umb,{side:THREE.DoubleSide}));cv.position.y=2.55;
+     this.umb.add(st,cv);this.umb.position.set(.3,0,.22);}
+    this.body.add(this.umb);
+    this.tools=mkTools(); for(const k in this.tools){const tl=this.tools[k];tl.position.y=-.66;tl.visible=false;this.arms[1].add(tl);}
+    this.g.scale.setScalar(this.s);
+    this.g.position.set(DOOR.x+rand(-1.5,1.5),0,DOOR.z-rand(.5,2));
+    this.inside=false; this.walkPh=0; this.workT=0; this.fastMul=1; this.rt=null; this.rtKey=''; this.atKey=null;
+    this.finish();
+  }
+  // 走到某處並做某個動作 dur 秒，完成時回傳 true
+  doAt(dt,x,z,dur,pose,tool=null,face){
+    this.tool=tool; const key=x.toFixed(2)+','+z.toFixed(2);
+    if(this.atKey!==key){this.atKey=key;this.workT=0;}
+    if(!this.walkTo(x,z,this.speed*this.fastMul,dt)){this.moving=true;return false;}
+    if(face!==undefined)this.g.rotation.y=lerpAngle(this.g.rotation.y,face,damp(6,dt));
+    this.pose=pose; this.workT+=dt;
+    if(this.workT>=dur){this.atKey=null;return true;} return false;
+  }
+  roam(dt,key,gen,dur,pose,tool=null,sp=1,face){
+    if(this.rtKey!==key||!this.rt){this.rtKey=key;this.rt=gen();}
+    if(sp!==1)this.fastMul=sp;
+    if(this.doAt(dt,this.rt.x,this.rt.z,dur,pose,tool,face))this.rt=null;
+  }
+  goIn(dt){
+    this.wantIn=true; if(this.inside)return;
+    this.fastMul=Math.max(this.fastMul,1.3);
+    if(this.walkTo(DOOR.x,DOOR.z,this.speed*this.fastMul,dt)){this.inside=true;this.g.visible=false;}else this.moving=true;
+  }
+  update(dt,env,t){
+    this.moving=false;this.pose='idle';this.tool=null;this.raincoat=false;this.fastMul=1;this.kiteOn=false;this.cooking=false;this.wantIn=false;
+    this.think(dt,env,t);
+    if(!this.wantIn&&this.inside){this.inside=false;this.g.visible=true;this.g.position.set(DOOR.x,0,DOOR.z);}
+    if(this.inside)return;
+    const p=this.g.position;
+    if(Math.hypot(p.x-POND.x,p.z-POND.z)<POND.r+1.2&&freeze<.7){this.pose='swim';this.moving=false;this.tool=null;}
+    const S=env.season,cold=S==='winter'||env.temp<6,hot=env.temp>24&&!cold,swim=this.pose==='swim';
+    const tc=this.raincoat?RAINC:cold?this.coatC:this.shirtC;
+    this.shirt.color.lerp(tc,damp(3,dt)); this.armM.color.lerp(hot&&!this.raincoat?SKIN:tc,damp(3,dt));
+    const th=lerp(this.torso.scale.x,cold?1.18:1,damp(3,dt)); this.torso.scale.set(th,1,th);
+    this.beanie.visible=cold||this.raincoat; this.beanieM.color.copy(this.raincoat?RAINC:this.beanieC);
+    this.hat.visible=this.hasHat&&!this.beanie.visible&&!swim&&(!this.kid||S==='summer');
+    this.scarf.visible=cold;
+    this.umb.visible=env.raining&&!this.raincoat&&!swim;
+    for(const k in this.tools)this.tools[k].visible=k===this.tool;
+    this.anim(dt,t); this.hground();
+  }
+  anim(dt,t){
+    const P=this.pose,k=damp(12,dt),mv=this.moving;
+    if(mv)this.walkPh+=dt*(this.kid?12:8.5)*Math.min(this.fastMul,1.6);
+    const amp=this.fastMul>1.2?.95:.6,sw=mv?Math.sin(this.walkPh)*amp:0;
+    let lA=-sw,rA=sw,lL=sw,rL=-sw,lean=mv&&this.fastMul>1.2?.18:0,dy=0;
+    if(!mv){
+      if(P==='swing'){rA=lA=-1.5-Math.sin(t*5)*.9;lean=.2;}
+      else if(P==='bend'){lean=.8;lA=-.6+Math.sin(t*3)*.3;rA=-.6-Math.sin(t*3)*.3;}
+      else if(P==='sit'){lL=rL=-1.5;dy=-.42;lA=rA=-.7;}
+      else if(P==='hang'){lA=rA=-2.6+Math.sin(t*2.4)*.25;}
+      else if(P==='jump'){dy=Math.abs(Math.sin(t*4))*.8;lA=rA=-2.7;lL=rL=-.3;}
+      else if(P==='skate'){const s=Math.sin(t*2.5);lL=s*.4;rL=-s*.4;lA=-s*.7;rA=s*.7;lean=.3;}
+      else if(P==='catch'){rA=-2.4+Math.sin(t*8)*.4;lA=-.4;}
+      else{lA=Math.sin(t*1.5)*.05;rA=-lA;}
+    }
+    if(this.kiteOn)rA=-2.3;
+    if(this.umb.visible)rA=-.9;
+    if(P==='swim'){const a=(t*4)%(Math.PI*2);this.arms[0].rotation.x=-a;this.arms[1].rotation.x=-a-Math.PI;lL=Math.sin(t*8)*.3;rL=-lL;lean=.6;}
+    else{this.arms[0].rotation.x=lerp(this.arms[0].rotation.x,lA,k);this.arms[1].rotation.x=lerp(this.arms[1].rotation.x,rA,k);}
+    this.legs[0].rotation.x=lerp(this.legs[0].rotation.x,lL,k); this.legs[1].rotation.x=lerp(this.legs[1].rotation.x,rL,k);
+    this.upper.rotation.x=lerp(this.upper.rotation.x,lean,damp(6,dt));
+    this.body.position.y=P==='jump'?dy:lerp(this.body.position.y,dy,damp(6,dt));
+  }
+  hground(){
+    const p=this.g.position,dp=Math.hypot(p.x-POND.x,p.z-POND.z); let y=terrainH(p.x,p.z);
+    if(dp<POND.r+3.4){if(freeze>.7)y=Math.max(y,WATER_Y+.03);else if(this.pose==='swim')y=Math.max(y,WATER_Y-1.05*this.s);else y=Math.max(y,WATER_Y-.35);}
+    p.y=y;
+  }
+}
+
+// ---------- 爸爸（農夫） ----------
+class Farmer extends Human{
+  constructor(o){super(o);this.ptr=0;this.mode='';}
+  think(dt,env){
+    const S=env.season;this.mode='';
+    if(env.isNight){this.goIn(dt);this.label=(env.hour>=21.5||env.hour<5)?'熄燈睡覺':'吃完晚餐，在爐火旁休息';return;}
+    if(env.storm){this.goIn(dt);this.label='雷雨天，待在屋內避雷';return;}
+    if(env.snowing){this.goIn(dt);this.label='下雪天，在屋內烤火、整理農具';return;}
+    if(env.raining&&S!=='spring'){this.goIn(dt);this.label='下雨天，在屋內修理農具';return;}
+    this.raincoat=env.raining;
+    if(S==='summer'&&env.hour>11.5&&env.hour<14.5&&env.temp>26){
+      this.doAt(dt,SHADE.x,SHADE.z,1e9,'sit',null,SHADE.face);this.label='正午炎熱，在樹蔭下午睡';return;}
+    if(S==='spring'||S==='autumn'){
+      if(this.ptr<CROPS.length){
+        const c=CROPS[CROP_ORDER[this.ptr]];this.mode=S==='spring'?'sow':'harvest';
+        if(this.doAt(dt,c.x,c.z-.55,.55,'swing',S==='spring'?'hoe':'sickle',0)){
+          if(S==='spring')c.planted=true;else{c.harvested=true;grain++;}
+          this.ptr++;}
+        this.label=S==='spring'?(env.raining?'穿雨衣冒雨播種（春雨貴如油）':`犁田播種（${this.ptr}/${CROPS.length}）`):`收割成熟的稻穀（${this.ptr}/${CROPS.length}）`;
+        return;}
+      if(S==='spring'){this.roam(dt,'patrol',()=>{const c=pick(CROPS);return{x:c.x,z:c.z-.55};},3,'bend');this.label='播種完成，巡田、引水灌溉';return;}
+      if(this.doAt(dt,CHOP.x,CHOP.z,1.6,'swing','axe',0))firewood=Math.min(40,firewood+1);
+      this.label='收割完成，劈柴儲備過冬';return;
+    }
+    if(S==='summer'){
+      if(env.hour>=16.3){this.doAt(dt,FISH.x,FISH.z,1e9,'sit','rod',FISH.face);this.label='傍晚涼爽，到池邊釣魚';return;}
+      const w=Math.floor(T/12)%2;
+      this.roam(dt,'tend'+w,()=>{const c=pick(CROPS);return{x:c.x,z:c.z-.55};},3,'bend',w?'can':null);
+      this.label=w?'趁早幫作物澆水':'田間除草';return;
+    }
+    if(snowCover>.6&&env.hour<10.5){this.roam(dt,'shovel',()=>({x:rand(33.5,39.5),z:rand(30.8,32.3)}),2.5,'swing','shovel',1,0);this.label='清除屋前積雪';return;}
+    if(this.doAt(dt,CHOP.x,CHOP.z,1.6,'swing','axe',0))firewood=Math.min(40,firewood+1);
+    this.label='劈柴，為暖爐補充柴火';
+  }
+}
+
+// ---------- 媽媽 ----------
+class Mom extends Human{
+  think(dt,env){
+    const S=env.season,SS=SEASONS[S],h=env.hour;
+    const badW=env.raining||env.storm||env.snowing;
+    const winterSun=env.W.cloud<.45&&h>10&&h<14.5;
+    if(laundry.out&&this.inside&&env.isNight)laundry.out=false;
+    if(laundry.out&&(badW||h>=SS.set-1.3||env.isNight||env.W.fog>.6||(S==='winter'&&!winterSun))){
+      this.fastMul=badW?1.7:1;
+      if(this.doAt(dt,LINE_SPOT.x,LINE_SPOT.z,1.2,'hang',null,0))laundry.out=false;
+      this.label=(env.raining||env.storm)?'下雨了！趕緊收衣服':env.snowing?'下雪了，趕緊收衣服':env.W.fog>.6?'起霧了，把衣物收回屋內':'收衣服';return;}
+    if(env.isNight){this.goIn(dt);this.label=(h>=21.5||h<5)?'熄燈睡覺':'洗碗、陪孩子寫功課';return;}
+    if(env.storm){this.goIn(dt);this.label='雷雨天，全家待在屋內';return;}
+    if(env.raining){this.goIn(dt);this.label='下雨天，在屋內縫補衣物';return;}
+    if(env.snowing){this.goIn(dt);this.label='在屋內織毛衣、燉熱湯';return;}
+    if(h<SS.rise+1.4){this.goIn(dt);this.cooking=true;this.label='在廚房準備早餐';return;}
+    if(h>SS.set-1.3){this.goIn(dt);this.cooking=true;this.label='在廚房準備晚餐';return;}
+    if(S==='summer'&&h>11.5&&h<14.5&&env.temp>26){this.goIn(dt);this.cooking=h<12.5;this.label='正午炎熱，在屋內避暑、煮午餐';return;}
+    if(env.W.fog>.6){this.goIn(dt);this.label='起霧了，衣服不易乾，在屋內打掃';return;}
+    if(S==='winter'&&!winterSun){this.goIn(dt);this.label='在屋內燒柴取暖、織毛衣';return;}
+    const lbl={spring:'晾曬衣物',summer:'晾曬衣物',autumn:'晾曬柿餅、乾菜',winter:'趁好天氣曬棉被'}[S];
+    if(!laundry.out){if(this.doAt(dt,LINE_SPOT.x,LINE_SPOT.z,3,'hang',null,0))laundry.out=true;this.label=lbl;return;}
+    if(S==='winter'){this.roam(dt,'quilt',()=>({x:rand(28,31),z:LINE_SPOT.z}),3,'swing',null,1,0);this.label='拍打曬著的棉被';return;}
+    if(S==='autumn'){this.roam(dt,'pickle',()=>({x:rand(30,34.5),z:rand(31.3,32.3)}),4,'bend');this.label='醃製蔬菜、儲備冬糧';return;}
+    this.roam(dt,'garden',()=>({x:rand(21.5,28.5),z:21.1}),4,'bend',null,1,0);
+    this.label=S==='spring'?'在菜園播種蔬菜':'採收夏季蔬果';
+  }
+}
+
+// ---------- 孩子 ----------
+class Kid extends Human{
+  think(dt,env){
+    const S=env.season,SS=SEASONS[S],h=env.hour,i=this.idx,p=this.g.position;
+    const bad=env.storm||env.raining;
+    if(S==='summer'&&h>SS.set-.2&&h<SS.set+1.5&&!bad){
+      this.fastMul=1.4;this.roam(dt,'ff',()=>pondShore(rand(3.5,6),1),1,'catch');this.label='在池邊草地捉螢火蟲';return;}
+    if(env.isNight){this.goIn(dt);this.label=(h>=21||h<5)?'睡覺':'洗澡、寫功課';return;}
+    if(env.storm){this.goIn(dt);this.label='雷雨天躲在屋內，聽著雷聲';return;}
+    if(env.raining){this.goIn(dt);this.label='下雨不能出門，在屋內看書、玩桌遊';return;}
+    if(env.snowing&&env.W.wind>.6){this.goIn(dt);this.label='風雪太大，在窗邊看雪';return;}
+    if(S==='spring'){
+      if(i===0&&env.W.wind>.12){this.kiteOn=true;this.roam(dt,'kite',()=>({x:rand(30.5,37),z:rand(20.5,23)}),4,'kite',null,.6,Math.PI/2);this.label='趁著春風在田邊放風箏';}
+      else{this.fastMul=1.5;this.roam(dt,'bf',()=>humanTarget(20,14,10),1.2,'catch');this.label='在草地上追蝴蝶、摘野花';}
+    }else if(S==='summer'){
+      if(env.temp>22&&env.W.fog<.5){
+        this.roam(dt,'swim',()=>{const a=rand(0,6.28),r=rand(1,4.5);return{x:POND.x+Math.cos(a)*r,z:POND.z+Math.sin(a)*r};},3,'swim');
+        this.label='在池塘游泳、打水仗';}
+      else{this.roam(dt,'play',()=>humanTarget(31,26,6),2,'catch');this.label=env.W.fog>=.5?'起霧了，大人不准去池塘，在家附近玩':'天氣涼爽，在家附近玩耍';}
+    }else if(S==='autumn'){
+      if(i===1&&farmer.mode==='harvest'&&!farmer.inside){const fp=farmer.g.position;this.doAt(dt,fp.x-1.2,fp.z-1,999,'bend',null,0);this.label='跟在爸爸身後撿拾稻穗';}
+      else{this.roam(dt,'leaf',()=>({x:LEAF.x+rand(-.7,.7),z:LEAF.z+rand(-.7,.7)}),4,'jump');this.label='在落葉堆裡跳來跳去';}
+    }else{
+      if(snowCover>.5){
+        if(i===1&&freeze>.8&&env.W.fog<.5){
+          this.skA=(this.skA||0)+dt*.7;const tx=POND.x+Math.cos(this.skA)*4.5,tz=POND.z+Math.sin(this.skA)*4.5;
+          if(Math.hypot(p.x-POND.x,p.z-POND.z)<POND.r+2){this.walkTo(tx,tz,3.3,dt);this.pose='skate';}
+          else this.moving=!this.walkTo(tx,tz,this.speed*1.2,dt);
+          this.label='在結冰的池塘上溜冰';}
+        else if(snowman.p<1){
+          this.doAt(dt,SNOWMAN.x+(i?1.1:-1.1),SNOWMAN.z+1,999,'bend',null,Math.PI);
+          if(this.pose==='bend')snowman.p=Math.min(1,snowman.p+dt/28);
+          this.label='一起堆雪人';}
+        else{this.fastMul=1.4;this.roam(dt,'snowball',()=>humanTarget(32,26,6),1.5,'catch');this.label='雪人完成！在雪地裡打雪仗';}
+      }else{this.roam(dt,'wplay',()=>humanTarget(31,27,6),2.5,'idle');this.label='穿上厚外套，在屋外玩耍';}
+    }
+  }
+}
+
+/* ================= 生成 ================= */
+const rabbits=[]; burrows.forEach(b=>{for(let i=0;i<2;i++)rabbits.push(new Rabbit(b));});
+const deers=[new Deer({male:true}),new Deer(),new Deer({male:true}),new Deer()];
+deers.push(new Deer({fawn:true,mom:deers[1]}));
+birds=Array.from({length:14},(_,i)=>new Bird(i));
+const butterflies=Array.from({length:10},()=>new Butterfly());
+const homes=[...decTrees].sort(()=>Math.random()-.5);
+const squirrels=Array.from({length:4},(_,i)=>new Squirrel(homes[i%homes.length]||trees[0]));
+const bear=new Bear();
+
+const farmer=new Farmer({shirt:0x5b7fa6,coat:0x6b4a2b,pants:0x3d3d55,hair:0x2b1d12,hat:0xe3c16f,beanie:0x8a2c2c,umb:0x2c3e50});
+const mom=new Mom({shirt:0xd9667a,coat:0x8e3b56,pants:0x4a4a6a,hair:0x3a2414,longHair:true,beanie:0xf0e0c0,umb:0xe05a7a});
+const kids=[
+  new Kid({kid:true,idx:0,shirt:0x4caf50,coat:0x2f6fd6,pants:0x2c3e75,hair:0x2b1d12,hat:0xf5d142,beanie:0xe74c3c,umb:0xf1c40f}),
+  new Kid({kid:true,idx:1,shirt:0xffa726,coat:0xd63a8a,pants:0x7a4aa0,hair:0x4a2c14,longHair:true,hat:0xffffff,beanie:0x5fd0e0,umb:0x9b59b6}),
+];
+const humans=[farmer,mom,...kids];
+
+/* ================= 村落動態更新 ================= */
+let cropSeason=null, smokeAmt=0, glowAmt=0;
+const cropDummy=new THREE.Object3D();
+const CROP_GREEN=C(0x4f9f2f), CROP_SPRING=C(0x9be36a), CROP_GOLD=C(0xd9b23a), SOIL=C(0x6b4a2e), C_PERSIMMON=C(0xe8742a);
+function updateVillage(dt,env){
+  const S=season;
+  if(S!==cropSeason){
+    if(S==='spring'||S==='winter')CROPS.forEach(c=>{c.planted=false;c.harvested=false;});
+    else CROPS.forEach(c=>{c.planted=true;c.harvested=false;});
+    if(S==='spring'||S==='autumn')farmer.ptr=0;
+    cropSeason=S;
+  }
+  for(let i=0;i<CROPS.length;i++){const c=CROPS[i];
+    const tg=!c.planted?0:c.harvested?.15:S==='spring'?.35:1;
+    c.s=lerp(c.s,tg,damp(c.harvested?4:(S==='spring'?2:.5),dt));
+    const s=Math.max(.001,c.s);
+    cropDummy.position.set(c.x,H0+.07,c.z); cropDummy.scale.set(s,s,s);
+    cropDummy.rotation.set(0,0,Math.sin(T*1.5+i*.7)*.05*(.3+W.wind*2)); cropDummy.updateMatrix(); cropMesh.setMatrixAt(i,cropDummy.matrix);}
+  cropMesh.instanceMatrix.needsUpdate=true;
+  cropMat.color.lerp(S==='autumn'?CROP_GOLD:S==='spring'?CROP_SPRING:CROP_GREEN,damp(.8,dt));
+  soilMat.color.copy(SOIL).lerp(C_SNOW,snowCover*.95).multiplyScalar(1-wet*.3);
+  roofMat.color.copy(ROOF_C).lerp(C_SNOW,snowCover*.9);
+
+  // 柴火與存糧
+  const heat=clamp((14-temp)/16,0,1), inN=humans.filter(h=>h.inside).length;
+  if(heat>0)firewood=Math.max(0,firewood-dt*.05*heat*(inN?1:.4));
+  if(S==='winter')grain=Math.max(0,grain-dt*.02);
+  logs.forEach((l,i)=>l.visible=i<Math.round(firewood/40*logs.length));
+  const hs=lerp(hay.scale.x,clamp(grain/30,0,1),damp(2,dt)); hay.scale.setScalar(Math.max(.001,hs)); hay.visible=hs>.02;
+  const lpT=(S==='autumn'?1:0)*(1-snowCover); leafPile.userData.s=lerp(leafPile.userData.s,lpT,damp(.6,dt));
+  const ls=Math.max(.001,leafPile.userData.s); leafPile.scale.set(ls,ls*.5,ls); leafPile.visible=ls>.02;
+
+  // 煙囪：取暖 or 煮飯
+  smokeAmt=lerp(smokeAmt,Math.max(heat*(inN?1:.35),mom.cooking?1:0),damp(1,dt));
+  const n=Math.floor(SMN*smokeAmt); smokeGeo.setDrawRange(0,n);
+  for(let i=0;i<n;i++){smL[i]=(smL[i]+dt*.22)%1;const l=smL[i],j=i*3;
+    smP[j]=CHIM.x+l*(1+W.wind*12)+Math.sin(T*.8+i)*.5*l; smP[j+1]=CHIM.y+l*9; smP[j+2]=CHIM.z+Math.cos(i*1.7)*l*1.5;}
+  smokeGeo.attributes.position.needsUpdate=true; smoke.material.opacity=.5*(1-W.rain*.5);
+
+  // 窗戶燈光
+  const dark=1-daylight*clamp(W.dim*1.25,0,1);
+  let g=inN?clamp(dark*1.4-.25,0,1):0; if(env.hour>=22||env.hour<4.5)g*=.12;
+  glowAmt=lerp(glowAmt,g,damp(3,dt)); winMat.emissiveIntensity=glowAmt*1.6; houseLight.intensity=glowAmt*30;
+
+  // 曬衣繩
+  laundryItems.forEach((m,i)=>{m.visible=laundry.out;if(!laundry.out)return;
+    m.material.color.lerp(S==='autumn'?C_PERSIMMON:m.userData.base,damp(3,dt));
+    const sx=S==='winter'?1.4:S==='autumn'?.45:1, sy=S==='winter'?1.5:S==='autumn'?1.2:1; m.scale.set(sx,sy,1);
+    m.rotation.x=Math.sin(T*2.2+i)*.12*(.3+W.wind*2.5);});
+
+  // 雪人（回暖會融化）
+  if(snowCover<.45||temp>3)snowman.p=Math.max(0,snowman.p-dt/20);
+  const sp=snowman.p; snowman.g.visible=sp>.01;
+  [clamp(sp/.4,0,1),clamp((sp-.4)/.3,0,1),clamp((sp-.7)/.2,0,1)].forEach((v,i)=>{const m=snowman.parts[i];m.scale.setScalar(Math.max(.001,v));m.visible=v>.01;});
+  snowman.deco.visible=sp>.95;
+
+  // 風箏
+  const k0=kids[0]; kite.visible=kiteLine.visible=k0.kiteOn&&!k0.inside;
+  if(kite.visible){k0.hand.getWorldPosition(_v1);const kp=k0.g.position;
+    kite.position.set(kp.x+6+W.wind*6,kp.y+8+Math.sin(T*1.3)*1.2,kp.z+2+Math.sin(T*.7)*2);
+    kite.lookAt(_v1); kite.rotateZ(Math.sin(T*2.1)*.35);
+    const a=kiteLine.geometry.attributes.position.array;a[0]=_v1.x;a[1]=_v1.y;a[2]=_v1.z;a[3]=kite.position.x;a[4]=kite.position.y;a[5]=kite.position.z;
+    kiteLine.geometry.attributes.position.needsUpdate=true;}
+
+  // 釣魚線
+  const fishing=!farmer.inside&&farmer.tool==='rod'&&farmer.pose==='sit'; fishLine.visible=fishing;
+  if(fishing){farmer.tools.rod.tip.getWorldPosition(_v1);const a=fishLine.geometry.attributes.position.array;
+    a[0]=_v1.x;a[1]=_v1.y;a[2]=_v1.z;a[3]=FISH.x+Math.sin(FISH.face)*3.2;a[4]=WATER_Y+.02+Math.sin(T*3)*.03;a[5]=FISH.z+Math.cos(FISH.face)*3.2;
+    fishLine.geometry.attributes.position.needsUpdate=true;}
+}
+
+/* ================= UI ================= */
+const $=id=>document.getElementById(id);
+const seasonBtns=[...document.querySelectorAll('#seasons button')], weatherBtns=[...document.querySelectorAll('#weathers button')];
+function refreshButtons(){
+  seasonBtns.forEach(b=>b.classList.toggle('on',b.dataset.s===season));
+  weatherBtns.forEach(b=>b.classList.toggle('on',autoWeather?b.dataset.w==='auto':b.dataset.w===weatherKey));
+}
+function pickWeather(){const p=AUTO_PROB[season];let tot=0;for(const k in p)tot+=p[k];let r=Math.random()*tot;
+  for(const k in p){r-=p[k];if(r<=0){weatherKey=k;break;}} weatherTimer=rand(25,45);}
+function setSeason(s){season=s;seasonTimer=0;if(autoWeather)pickWeather();refreshButtons();}
+function setWeather(w){if(w==='auto'){autoWeather=true;pickWeather();}else{autoWeather=false;weatherKey=w;}refreshButtons();}
+seasonBtns.forEach(b=>b.onclick=()=>setSeason(b.dataset.s));
+weatherBtns.forEach(b=>b.onclick=()=>setWeather(b.dataset.w));
+$('time').oninput=e=>{hour=+e.target.value;};
+$('autoTime').onchange=e=>autoTime=e.target.checked;
+$('autoSeason').onchange=e=>{autoSeason=e.target.checked;seasonTimer=0;};
+refreshButtons();
+
+function topLabel(arr){const m={};let best='',bc=0;for(const a of arr){if(!a)continue;m[a]=(m[a]||0)+1;if(m[a]>bc){bc=m[a];best=a;}}return best||'—';}
+const fmt=h=>{const hh=Math.floor(h),mm=Math.floor((h-hh)*60);return String(hh).padStart(2,'0')+':'+String(mm).padStart(2,'0');};
+const tb=rows=>`<table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join('')}</table>`;
+function renderInfo(){
+  const S=SEASONS[season],Wd=WEATHERS[weatherKey];
+  const wind=W.wind<.3?'微風':W.wind<.7?'和風':'強風';
+  const animalRows=[
+    ['🐇','兔子',topLabel(rabbits.map(r=>r.label))],
+    ['🦌','鹿',topLabel(deers.filter(d=>!d.fawn).map(d=>d.label))],
+    ['🐦','鳥',topLabel(birds.map(b=>b.label))],
+    ['🦋','蝴蝶',topLabel(butterflies.map(b=>b.label))],
+    ['✨','螢火蟲',fireflyLabel],
+    ['🐿️','松鼠',topLabel(squirrels.map(s=>s.label))+`<br><small>🌰 儲存堅果：${storedNuts}</small>`],
+    ['🐻','熊',bear.label+`<br><small>體態：${Math.round(bear.fat*100)}%</small>`],
+    ['🐟','魚',fishLabel],
+  ];
+  const inN=humans.filter(h=>h.inside).length, hs=[];
+  if(glowAmt>.3)hs.push('💡 屋內亮燈');
+  if(smokeAmt>.3)hs.push(mom.cooking?'🍳 炊煙裊裊':'🔥 燒柴取暖');
+  if(laundry.out)hs.push(season==='autumn'?'🍊 曬柿餅中':season==='winter'?'🛏️ 曬棉被中':'👕 晾衣中');
+  hs.push(`🏠 屋內 ${inN}/4 人`);
+  const humanRows=[
+    ['👨‍🌾','爸爸',farmer.label],
+    ['👩','媽媽',mom.label],
+    ['🧒','孩子',[...new Set(kids.map(k=>k.label))].join('<br>')],
+    ['🏡','家',hs.join('　')+`<br><small>🪵 柴火 ${Math.round(firewood)}　🌾 存糧 ${Math.round(grain)} 束${(season==='winter'||snowman.p>0)?`　⛄ 雪人 ${Math.round(snowman.p*100)}%`:''}</small>`],
+  ];
+  $('info').innerHTML=`<div class="big">${S.icon} ${S.name}季 · ${Wd.icon} ${Wd.name}${autoWeather?'<small>（自動）</small>':''}</div>
+    <div class="sub">🌡 ${temp.toFixed(1)}°C　🕒 ${fmt(hour)}　🌬 ${wind}${freeze>.5?'　🧊 池塘結冰':''}</div>
+    <div class="desc">${S.desc}</div>
+    <div class="sec">🐾 動物</div>${tb(animalRows)}
+    <div class="sec">🏡 人類</div>${tb(humanRows)}`;
+  $('clock').textContent=fmt(hour);
+}
+
+/* ================= 主迴圈 ================= */
+const WHITE=C(0xffffff),WARM=C(0xffc890),MOONC=C(0x8fa8ff),C_OVER=C(0x9aa3ab),C_STORM=C(0x3b4048),C_FOG=C(0xc8ccd0),
+  C_NIGHT=C(0x0a1028),C_NIGHT_OVER=C(0x1a1d24),C_DUSK=C(0xff9a5a),C_SNOW=C(0xf2f6fa),C_WATER=C(0x3a7bbf),C_ICE=C(0xd8eef8),
+  C_CLOUD_DARK=C(0x50555c),NIGHT_HEMI=C(0x3a4a7a);
+const curSky=SEASONS.spring.sky.clone(), curGround=SEASONS.spring.ground.clone();
+const skyCol=new THREE.Color(),dayC=new THREE.Color(),nightC=new THREE.Color(),tmpV=new THREE.Vector3();
+const clock=new THREE.Clock(); let infoT=0;
+
+function animate(){
+  requestAnimationFrame(animate);
+  const dt=Math.min(clock.getDelta(),.05); T+=dt;
+  const S=SEASONS[season];
+
+  if(autoTime){hour=(hour+dt/4)%24;$('time').value=hour;}
+  if(autoSeason){seasonTimer+=dt;if(seasonTimer>60)setSeason(ORDER[(ORDER.indexOf(season)+1)%4]);}
+
+  if(autoWeather){weatherTimer-=dt;if(weatherTimer<=0)pickWeather();}
+  const tw=WEATHERS[weatherKey];
+  for(const k of ['cloud','dim','rain','snow','fog','wind'])W[k]=lerp(W[k],tw[k],damp(.6,dt));
+
+  let h,ph;
+  if(hour>=S.rise&&hour<=S.set){ph=(hour-S.rise)/(S.set-S.rise);h=Math.sin(ph*Math.PI);}
+  else{const nl=24-(S.set-S.rise),q=((hour-S.set+24)%24)/nl;ph=q;h=-Math.sin(q*Math.PI);}
+  daylight=smooth(-.12,.35,h);
+  const twilight=clamp(1-Math.abs(h)/.25,0,1), overcast=clamp((W.cloud-.2)*1.25,0,1), a=ph*Math.PI;
+  if(h>=0){tmpV.set(-Math.cos(a)*130,Math.sin(a)*120*(S.elev/75)+3,-45);sun.position.copy(tmpV);
+    sunMesh.position.copy(tmpV).multiplyScalar(2.5);sunMesh.visible=true;moonMesh.visible=false;sunMesh.material.opacity=1-overcast*.85;
+    sun.intensity=2.6*daylight*W.dim;sun.color.copy(WHITE).lerp(WARM,twilight*.8);}
+  else{tmpV.set(-Math.cos(a)*130,Math.sin(a)*100+3,40);sun.position.copy(tmpV);
+    moonMesh.position.copy(tmpV).multiplyScalar(2.5);moonMesh.visible=true;sunMesh.visible=false;moonMesh.material.opacity=1-overcast*.85;
+    sun.intensity=.35*(1-overcast*.8)*(1-daylight);sun.color.copy(MOONC);}
+  stars.material.opacity=(1-daylight)*(1-overcast);
+
+  temp=lerp(temp,S.temp+(daylight-.5)*7+tw.tempOff,damp(.4,dt));
+  let snowT=season==='winter'?.85:0; if(W.snow>.3&&temp<2)snowT=.97; if(temp>4)snowT=0;
+  snowCover=lerp(snowCover,snowT,damp(snowT>snowCover?.12:.07,dt));
+  freeze=lerp(freeze,((season==='winter'&&temp<3)||temp<-1)?1:0,damp(.15,dt));
+  wet=lerp(wet,W.rain>.2?1:0,damp(.3,dt));
+
+  curSky.lerp(S.sky,damp(1,dt)); curGround.lerp(S.ground,damp(1,dt));
+  dayC.copy(curSky).lerp(C_OVER,overcast*.75).lerp(C_STORM,clamp((.65-W.dim)*1.6,0,1)).lerp(C_FOG,W.fog*.6);
+  nightC.copy(C_NIGHT).lerp(C_NIGHT_OVER,overcast);
+  skyCol.copy(nightC).lerp(dayC,daylight).lerp(C_DUSK,twilight*.45*(1-overcast));
+  if(flash>0)skyCol.lerp(WHITE,flash*.5);
+  scene.background.copy(skyCol); scene.fog.color.copy(skyCol);
+  scene.fog.near=lerp(70,2,W.fog); scene.fog.far=Math.max(35,lerp(260,40,W.fog)-W.rain*70-W.snow*60);
+
+  groundMat.color.copy(curGround).lerp(C_SNOW,snowCover).multiplyScalar(1-wet*.28);
+  hemi.color.copy(WHITE).lerp(NIGHT_HEMI,1-daylight); hemi.groundColor.copy(groundMat.color).multiplyScalar(.5);
+  hemi.intensity=.35+.9*daylight*(.45+.55*W.dim);
+  waterMat.color.copy(C_WATER).lerp(C_ICE,freeze); waterMat.opacity=lerp(.8,.96,freeze); waterMat.roughness=lerp(.12,.5,freeze);
+  leafMats.forEach((m,i)=>m.color.lerp(S.leaf[i],damp(.8,dt)));
+  for(const tr of trees){
+    const sw=.3+W.wind*2.2;
+    tr.fol.rotation.z=Math.sin(T*1.7+tr.phase)*.025*sw; tr.fol.rotation.x=Math.cos(T*1.3+tr.phase)*.015*sw;
+    if(tr.type==='dec'){tr.ls=lerp(tr.ls,S.leafScale,damp(.6,dt));tr.fol.scale.setScalar(Math.max(.001,tr.ls));tr.fol.visible=tr.ls>.02;}
+    else{const cs=lerp(.75,1.02,snowCover);tr.caps.forEach(c=>{c.scale.setScalar(cs);c.visible=snowCover>.03;});}
+  }
+  updateFlowers(dt,S.flowers*(1-snowCover));
+  cloudMat.color.copy(WHITE).lerp(C_CLOUD_DARK,clamp((1-W.dim)*1.3,0,1));
+  for(const c of clouds){c.s=lerp(c.s,c.thr<W.cloud?1:0,damp(.8,dt));c.g.scale.setScalar(Math.max(.001,c.s));c.g.visible=c.s>.01;
+    c.g.position.x+=(.6+W.wind*5)*dt;if(c.g.position.x>100)c.g.position.x=-100;}
+
+  updateRain(dt); updateSnow(dt); updateLeaves(dt); updateFireflies();
+  if(weatherKey==='storm'&&W.rain>.6){boltTimer-=dt;if(boltTimer<=0){strike();boltTimer=rand(2,7);}}
+  flash=Math.max(0,flash-dt*2.5); bolt.visible=flash>.5; flashLight.intensity=flash*3*(.6+Math.random()*.4);
+
+  const env={season,hour,daylight,isNight:daylight<.25,W,temp,raining:W.rain>.25,storm:weatherKey==='storm'&&W.rain>.5,snowing:W.snow>.35};
+  updateFlock(dt,env); updateHerd(dt,env); updateNuts(dt);
+  rabbits.forEach(r=>r.update(dt,env,T)); deers.forEach(d=>d.update(dt,env,T)); birds.forEach(b=>b.update(dt,env,T));
+  butterflies.forEach(b=>b.update(dt,env,T)); squirrels.forEach(s=>s.update(dt,env,T)); bear.update(dt,env,T); updateFish(dt);
+  humans.forEach(hm=>hm.update(dt,env,T)); updateVillage(dt,env);
+  zzz.visible=bear.hib&&season==='winter'; zzz.position.y=zzzY+Math.sin(T*1.5)*.4; zzz.material.opacity=.6+.4*Math.sin(T*2);
+
+  infoT-=dt; if(infoT<=0){infoT=.3;renderInfo();}
+  controls.update(); renderer.render(scene,camera);
+}
+animate();
+
+addEventListener('resize',()=>{camera.aspect=innerWidth/innerHeight;camera.updateProjectionMatrix();renderer.setSize(innerWidth,innerHeight);});
+</script>
+</body>
+</html>
